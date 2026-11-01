@@ -2,12 +2,16 @@ import { FormEvent, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import PageHeader from "../components/PageHeader";
 import LeadNotice from "../components/LeadNotice";
+import PatternTimeline from "../components/PatternTimeline";
+import PatternTrends from "../components/PatternTrends";
+import type { TimelineType } from "../lib/patternTimeline";
 import ConfidencePill from "../components/ConfidencePill";
 import SourceChip from "../components/SourceChip";
 import WomenSafetyBadge from "../components/WomenSafetyBadge";
 import { API_BASE_URL, getToken, listPatterns, patternFeedback } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import type { PatternRecord } from "../types";
+import { useT } from "../i18n";
 
 interface CommunityCluster {
   cluster_id: number;
@@ -17,6 +21,7 @@ interface CommunityCluster {
 }
 
 export default function Patterns() {
+  const t = useT();
   const { user } = useAuth();
   const [patterns, setPatterns] = useState<PatternRecord[]>([]);
   const [communities, setCommunities] = useState<CommunityCluster[]>([]);
@@ -24,6 +29,10 @@ export default function Patterns() {
   const [error, setError] = useState("");
   const [filter, setFilter] = useState<"all" | "new" | "confirmed" | "dismissed" | "escalated">("all");
   const [womenSafetyOnly, setWomenSafetyOnly] = useState(false);
+  const [pickedType, setPickedType] = useState<TimelineType | null>(null);
+  const [reviewing, setReviewing] = useState<string | null>(null);
+  const [reviewNote, setReviewNote] = useState("");
+  const [reviewError, setReviewError] = useState("");
 
   async function refresh() {
     setLoading(true);
@@ -49,13 +58,20 @@ export default function Patterns() {
   useEffect(() => { void refresh(); }, []);
 
   async function act(pattern: PatternRecord, verdict: "useful" | "false_positive" | "escalated") {
-    if (pattern.source === "burner_heuristic") {
-      setPatterns((prev) => prev.map((p) => (p.pattern_id === pattern.pattern_id
-        ? { ...p, status: verdict === "useful" ? "confirmed" : verdict === "escalated" ? "escalated" : "dismissed" }
-        : p)));
-    } else {
-      const updated = await patternFeedback(pattern.pattern_id, verdict);
+    if (verdict !== "useful" && !reviewNote.trim()) {
+      setReviewing(pattern.pattern_id);
+      setReviewError("Add a short reason before dismissing or escalating this lead.");
+      return;
+    }
+    setReviewing(pattern.pattern_id);
+    setReviewError("");
+    try {
+      const updated = await patternFeedback(pattern.pattern_id, verdict, reviewNote.trim());
       setPatterns((prev) => prev.map((p) => (p.pattern_id === pattern.pattern_id ? updated : p)));
+      setReviewing(null);
+      setReviewNote("");
+    } catch (err) {
+      setReviewError(err instanceof Error ? err.message : "Could not save this review.");
     }
     void user;
   }
@@ -67,24 +83,27 @@ export default function Patterns() {
 
   return (
     <main>
-      <PageHeader eyebrow="Analytics" title="Pattern Detection">
-        AI-flagged leads — phone hubs, repeat offenders, co-accused clusters, financial structuring and network hubs. Patterns rooted in trafficking-type cases carry a Women Safety badge. Confirm or dismiss each finding to improve future runs.
+      <PageHeader eyebrow={t("patterns.eyebrow")} title={t("patterns.title")}>
+        {t("shell.pat_intro")}
       </PageHeader>
       <LeadNotice />
 
       {/* Summary stats */}
       <div className="stat-row" style={{ marginBottom: 16 }}>
-        <div className="stat-tile"><span className="stat-value">{patterns.length}</span><span className="stat-label">Total patterns</span></div>
-        <div className="stat-tile stat-alert"><span className="stat-value">{countByStatus("new")}</span><span className="stat-label">Awaiting review</span></div>
-        <div className="stat-tile stat-success"><span className="stat-value">{countByStatus("confirmed")}</span><span className="stat-label">Confirmed</span></div>
-        <div className="stat-tile"><span className="stat-value">{countByStatus("dismissed")}</span><span className="stat-label">Dismissed</span></div>
-        <div className="stat-tile stat-warn"><span className="stat-value">{countByStatus("escalated")}</span><span className="stat-label">Escalated</span></div>
+        <div className="stat-tile"><span className="stat-value">{patterns.length}</span><span className="stat-label">{t("shell.pat_total")}</span></div>
+        <div className="stat-tile stat-alert"><span className="stat-value">{countByStatus("new")}</span><span className="stat-label">{t("shell.pat_awaiting")}</span></div>
+        <div className="stat-tile stat-success"><span className="stat-value">{countByStatus("confirmed")}</span><span className="stat-label">{t("shell.pat_confirmed")}</span></div>
+        <div className="stat-tile"><span className="stat-value">{countByStatus("dismissed")}</span><span className="stat-label">{t("shell.pat_dismissed")}</span></div>
+        <div className="stat-tile stat-warn"><span className="stat-value">{countByStatus("escalated")}</span><span className="stat-label">{t("shell.pat_escalated")}</span></div>
       </div>
+
+      <PatternTrends onPick={(ty) => setPickedType(ty as TimelineType)} />
+      <PatternTimeline pick={pickedType} />
 
       {/* Pattern type breakdown */}
       {patterns.length > 0 && (
         <div className="card" style={{ marginBottom: 16 }}>
-          <span className="section-label">Pattern type breakdown</span>
+          <span className="section-label">{t("shell.pat_breakdown")}</span>
           <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10 }}>
             {Object.entries(
               patterns.reduce<Record<string, number>>((acc, p) => {
@@ -96,13 +115,14 @@ export default function Patterns() {
               .sort((a, b) => b[1] - a[1])
               .map(([type, count]) => {
                 const pct = Math.round((count / patterns.length) * 100);
+                // Theme tokens, so the bars keep their contrast in the light theme too.
                 const typeColor = type.includes("burner") || type.includes("phone")
-                  ? "#4fc3f7"
+                  ? "var(--blue)"
                   : type.includes("financial")
-                  ? "#e040fb"
+                  ? "var(--pink)"
                   : type.includes("central") || type.includes("hub")
-                  ? "#7c5cfc"
-                  : "#00e676";
+                  ? "var(--accent)"
+                  : "var(--green)";
                 return (
                   <div key={type} style={{ display: "flex", alignItems: "center", gap: 10 }}>
                     <span style={{ width: 160, fontSize: "0.75rem", color: "var(--text-2)", textTransform: "capitalize", flexShrink: 0 }}>
@@ -141,7 +161,7 @@ export default function Patterns() {
 
       {loading && (
         <div className="page-loading">
-          <span className="spinner" /> Running pattern detection…
+          <span className="spinner" /> {t("shell.pat_running")}
         </div>
       )}
       {error && <p className="error" role="alert">{error}</p>}
@@ -168,7 +188,7 @@ export default function Patterns() {
               <ConfidencePill confidence={p.confidence} />
             </div>
             <div className="pattern-card-sources">
-              <span className="hint">Derived from:</span>
+              <span className="hint">{t("shell.pat_derived")}</span>
               <SourceChip label={p.source.replace(/_/g, " ")} />
               {Array.from(new Set(p.entities)).slice(0, 4).map((entity) => (
                 <SourceChip key={entity} label={entity} />
@@ -178,22 +198,30 @@ export default function Patterns() {
             <div className="pattern-card-meta">
               <span className="hint">{p.entities.length} entit{p.entities.length === 1 ? "y" : "ies"}</span>
               <span className={`status-pill status-${p.status === "new" ? "open" : p.status}`}>{p.status}</span>
-              <Link to={`/patterns/${p.pattern_id}`} style={{ fontSize: "0.8125rem" }}>Details →</Link>
+              <Link to={`/patterns/${p.pattern_id}`} className="target-min" style={{ fontSize: "0.8125rem" }}>{t("shell.pat_details")}</Link>
             </div>
             <div className="page-actions">
-              <button className="secondary" style={{ fontSize: "0.8125rem" }} onClick={() => act(p, "useful")}>Confirm useful</button>
-              <button className="secondary" style={{ fontSize: "0.8125rem" }} onClick={() => act(p, "false_positive")}>Dismiss</button>
-              <button className="secondary" style={{ fontSize: "0.8125rem" }} onClick={() => act(p, "escalated")}>Escalate</button>
+              {reviewing === p.pattern_id && (
+                <div className="review-inline">
+                  <label>Review note
+                    <input value={reviewNote} maxLength={2000} onChange={(event) => setReviewNote(event.target.value)} placeholder="Reason for this decision" />
+                  </label>
+                  {reviewError && <span className="error">{reviewError}</span>}
+                </div>
+              )}
+              <button className="secondary" style={{ fontSize: "0.8125rem" }} onClick={() => act(p, "useful")}>{t("shell.pat_confirm")}</button>
+              <button className="secondary" style={{ fontSize: "0.8125rem" }} onClick={() => act(p, "false_positive")}>{t("shell.pat_dismiss")}</button>
+              <button className="secondary" style={{ fontSize: "0.8125rem" }} onClick={() => act(p, "escalated")}>{t("shell.pat_escalate")}</button>
             </div>
           </div>
         ))}
-        {!loading && !filtered.length && <p className="hint">No patterns in this filter.</p>}
+        {!loading && !filtered.length && <p className="hint">{t("shell.pat_none")}</p>}
       </div>
 
       {communities.length > 0 && !womenSafetyOnly && (
         <section style={{ marginTop: 28 }}>
-          <h2>Call-Network Communities (Louvain)</h2>
-          <p className="hint" style={{ marginBottom: 12 }}>Auto-discovered calling clusters. Each group contacts each other far more than the rest of the network — consistent with a single operating cell.</p>
+          <h2>{t("shell.pat_comm_title")}</h2>
+          <p className="hint" style={{ marginBottom: 12 }}>{t("shell.pat_comm_hint")}</p>
           <div className="pattern-list">
             {communities.slice(0, 8).map((c) => (
               <div key={c.cluster_id} className="card pattern-card">
@@ -205,7 +233,7 @@ export default function Patterns() {
                   <span className="status-pill status-open">{c.size} numbers</span>
                 </div>
                 <div className="pattern-card-sources">
-                  <span className="hint">Members:</span>
+                  <span className="hint">{t("shell.pat_members")}</span>
                   {Array.from(new Set(c.members)).slice(0, 6).map((m) => (
                     <SourceChip key={m} label={m} />
                   ))}

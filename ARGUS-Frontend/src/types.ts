@@ -36,6 +36,13 @@ export interface CaseSummary {
   sensitivity_reason?: string;
   category?: string;
   opened_at: string;
+  priority?: "low" | "normal" | "high" | "urgent";
+  assigned_to?: string | null;
+  assigned_to_id?: string | null;
+  due_date?: string | null;
+  closed_at?: string | null;
+  updated_at?: string | null;
+  overdue?: boolean;
 }
 
 export interface CaseEntityLink {
@@ -68,6 +75,9 @@ export interface PatternRecord {
   entities: string[];
   detected_at: string;
   status: "new" | "confirmed" | "dismissed" | "escalated";
+  review_note?: string | null;
+  reviewed_by?: string | null;
+  reviewed_at?: string | null;
   source: "burner_heuristic" | "centrality" | "co_location" | "financial_cluster" | "graph_recurrence" | "co_accused";
   /** True only when a meaningful share of the linked FIRs are trafficking / exploitation-of-persons cases. */
   women_safety_flag?: boolean;
@@ -82,11 +92,23 @@ export interface CentralityRow {
   betweenness: number;
 }
 
+export type AlertRuleType = "entity" | "burner_phone" | "pattern";
+
 export interface AlertRule {
   rule_id: string;
-  entity_value: string;
+  rule_type: AlertRuleType;
+  name?: string | null;
+  entity_value: string | null;
+  params: Record<string, unknown>;
+  active: boolean;
+  notify_email: boolean;
+  notify_sms: boolean;
   created_at: string;
+  last_evaluated_at?: string | null;
+  legacy?: boolean;
 }
+
+export type AlertKind = "watch" | "burner_phone" | "pattern" | "saved_search" | "case_assigned" | "case_due" | "merge_decided" | "system";
 
 export interface AlertRecord {
   alert_id: string;
@@ -95,7 +117,18 @@ export interface AlertRecord {
   message: string;
   triggered_at: string;
   read_status: boolean;
+  kind?: AlertKind;
+  title?: string;
+  link?: string | null;
+  severity?: "normal" | "high";
 }
+
+export interface NotificationPrefs {
+  supported?: boolean; reason?: string; notify_email: boolean; notify_sms: boolean; email: string | null; phone: string | null;
+  email_available?: boolean; sms_available?: boolean;
+}
+
+export interface RulePreview { params: Record<string, unknown>; total: number; matches: { title: string; message: string; link: string }[] }
 
 export interface AuditEntry {
   audit_id: string;
@@ -348,4 +381,75 @@ export interface ResolutionDecision {
   decided_by: string;
   note: string | null;
   decided_at: string;
+}
+
+export interface PatternTimelinePoint {
+  /** Monday of the ISO week (YYYY-MM-DD). */
+  date: string;
+  count: number;
+  patterns: number;
+  confidence_avg: number | null;
+}
+
+export interface PatternTimeline {
+  pattern_type: string;
+  bucket: "week" | "month";
+  trend?: { direction: "rising" | "falling" | "stable" | "new" | "insufficient_data"; change_pct: number | null; last_count: number; previous_count: number; last_period: string; previous_period: string } | null;
+  supported: boolean;
+  data: PatternTimelinePoint[];
+  undated_events: number;
+}
+
+export type MergeStatus = "pending_approval" | "approved" | "rejected" | "reverted";
+
+export interface MergeEvidenceSide { firs: number; jurisdictions: string[]; phones: string[] }
+
+export interface MergeRequestRecord {
+  merge_id: string;
+  case_id: string;
+  primary_suspect_id: string;
+  duplicate_suspect_id: string;
+  reason: string;
+  status: MergeStatus;
+  created_by: string;
+  created_at: string;
+  decided_by?: string | null;
+  decided_at?: string | null;
+  decision_note?: string | null;
+  reverted_by?: string | null;
+  reverted_at?: string | null;
+  revert_note?: string | null;
+  case_title?: string;
+  case_fir?: string;
+  case_jurisdiction?: string;
+  evidence?: { primary: MergeEvidenceSide; duplicate: MergeEvidenceSide; shared_phones: string[]; shared_firs: string[]; name_similarity: number };
+}
+
+export interface RelatedCase {
+  case_id: string; title: string; fir_number: string; jurisdiction: string; status: CaseSummary["status"];
+  priority: string; is_sensitive: boolean; shared: number; shared_entities: string[];
+}
+
+export interface Officer { employee_id: string; full_name: string; role: string; jurisdiction: string }
+
+export interface BulkResult { requested: number; updated: number; failed: number; results: { case_id: string; ok: boolean; error?: string; status?: number }[] }
+
+export interface AccountHolder { suspect: string; source: string | null; linked_at: string | null; linked_by: string | null; note: string | null }
+
+export interface ManagedUser {
+  employee_id: string; full_name: string; role: Role; jurisdiction: string; email: string | null; phone: string | null;
+  active: boolean; mfa_enabled: boolean; must_change_password: boolean; last_login_at: string | null; created_at: string | null;
+}
+
+export interface SavedSearch { search_id: string; name: string; query: string; notify: boolean; last_count: number | null; last_run_at: string | null; created_at: string }
+export interface SavedSearchRun { count: number; new_count: number; results: { id: string; fir_id: string; accused?: string; station?: string; date?: string; is_new: boolean }[] }
+export interface Watchlist { watchlist_id: string; name: string; description: string | null; items: number; created_at: string }
+export interface WatchlistItem { item_id: string; entity_type: string; entity_value: string; note: string | null; added_at: string }
+
+export interface CustodyEvent { kind: "uploaded" | "verified" | "included_in_report"; at: string; by: string; detail: Record<string, unknown> }
+export interface EvidenceCustody {
+  entry: LedgerEntry;
+  position: { seq: number | null; previous_file: string | null; previous_row_ok: boolean | null; next_file: string | null; link_to_previous_ok: boolean };
+  events: CustodyEvent[];
+  last_verified: CustodyEvent | null;
 }

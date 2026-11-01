@@ -111,3 +111,50 @@ def test_default_mode_is_unchanged_when_keycloak_is_not_configured(monkeypatch):
     assert auth_security.oidc_enabled() is False
     local = auth_security.create_access_token({"user_id": "u1", "employee_id": "E1", "full_name": "Local User", "role": "analyst", "jurisdiction": "State HQ"})
     assert _current(local)["employee_id"] == "E1"
+
+
+# ---- public sign-in configuration (lets one web build serve both modes) ---------------------------------------
+
+def test_auth_config_is_local_by_default(monkeypatch):
+    monkeypatch.setattr(config, "KEYCLOAK_URL", "")
+    assert auth_security.public_auth_config() == {"mode": "local"}
+
+
+def test_auth_config_exposes_only_issuer_and_public_client_id(monkeypatch):
+    monkeypatch.setattr(config, "KEYCLOAK_URL", "https://sso.ncrb.example")
+    monkeypatch.setattr(config, "KEYCLOAK_REALM", "argus")
+    monkeypatch.setattr(config, "KEYCLOAK_ISSUER", "")
+    monkeypatch.setattr(config, "KEYCLOAK_CLIENT_ID", "argus-web")
+    out = auth_security.public_auth_config()
+    assert out == {"mode": "oidc", "issuer": "https://sso.ncrb.example/realms/argus", "client_id": "argus-web"}      # no secret, key or audience
+
+
+def test_auth_config_endpoint_is_public(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(config, "KEYCLOAK_URL", "")
+    r = TestClient(__import__("main").app).get("/api/v1/auth/config")                      # no Authorization header
+    assert r.status_code == 200 and r.json() == {"mode": "local"}
+
+
+# ---- a scoped officer must carry a jurisdiction (fail closed) --------------------------------------------------
+
+def _claims(roles, **extra):
+    return {"sub": "kc-1", "preferred_username": "inv001", "name": "Rahul Verma", "realm_access": {"roles": roles}, **extra}
+
+
+@pytest.mark.parametrize("missing", [{}, {"jurisdiction": ""}, {"jurisdiction": "   "}, {"jurisdiction": None}])
+def test_a_scoped_role_without_a_jurisdiction_is_refused(missing):
+    with pytest.raises(HTTPException) as err:
+        auth_security.user_from_oidc_claims(_claims(["investigator"], **missing))
+    assert err.value.status_code == 403 and "jurisdiction" in err.value.detail
+
+
+def test_a_scoped_role_with_a_jurisdiction_is_accepted_and_trimmed():
+    user = auth_security.user_from_oidc_claims(_claims(["investigator"], jurisdiction=" Central District "))
+    assert (user["role"], user["jurisdiction"], user["full_name"]) == ("investigator", "Central District", "Rahul Verma")
+
+
+@pytest.mark.parametrize("role", ["admin", "supervisor", "analyst"])
+def test_cross_jurisdiction_roles_do_not_need_one(role):
+    assert auth_security.user_from_oidc_claims(_claims([role]))["jurisdiction"] == ""

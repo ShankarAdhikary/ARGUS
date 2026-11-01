@@ -30,6 +30,23 @@ Running tests: unit and integration suites must run in separate processes (the u
 
 ---
 
+## Release status (2026-10-01)
+
+Hardening and the follow-up features are complete and verified on a rebuilt stack:
+- Security: jurisdiction scoping on all pattern types and on photo access (404, indistinguishable from missing); feedback only on visible patterns;
+  share links that are never credentials; SSO fails closed on a missing jurisdiction.
+- Features: suspect merge proposals, pattern timeline, dashboard filters, case QR sharing, light/dark/auto theme, Keycloak SSO (PKCE).
+- Operations: `docker-compose.prod.yml`, `scripts/backup.sh` + `restore.sh` (run and restored on real data), `scripts/bootstrap_admin.py`,
+  `scripts/export_openapi.py` with a drift test, runbook `docs/DEPLOYMENT.md`, SSO guide `docs/SSO.md`.
+- Tests: 344 backend unit tests; 45 frontend checks (filters, timeline, theme + contrast, OIDC/PKCE); integration 28 passed / 1 skipped (by design)
+  on a disposable copy of the data; 44 live data-layer checks; 26 end-to-end browser checks of SSO against a real Keycloak.
+
+Known and open: encryption at rest (host), high availability, the real police-station master, financial patterns invisible to scoped officers
+(accounts are not linked to FIRs), live LDAP behind Keycloak untested, CERT-In audit, real CCTNS/ICJS/NATGRID connectors. No git repository exists
+in this folder, so no release tag was created.
+
+---
+
 ## Starting point (as of now)
 
 **Backend (`ARGUS-Pipeline`, FastAPI) — furthest along:**
@@ -192,3 +209,24 @@ Final fixes only. Reset the demo dataset to a clean state.
 - Dashboard rebuilt: clickable overview tiles, "needs attention" ordering, real dataset counts (`/dashboard/summary`), grouped alerts with relative times and Mark read / Mark all read, recent + live "key people" search shortcuts, per-section loading/error/retry, role-aware shortcuts (analysts no longer see ingest actions the server would reject).
 - Every page now has its own title; all inputs labelled; phone layout with a slide-in menu (there was previously no navigation on phones); fixed sideways scroll on Alerts; removed the hard-coded "Threat level" badge.
 - 46 scripted UI flow checks pass (tiles, search, filters, views, entity tabs/pin/watch, graph controls/export, case create/note/tabs, patterns, alerts, hunt/ingestion guards, security).
+
+---
+## Operations features (2026-10-01)
+Built and verified on throwaway databases (not yet deployed to the running stack):
+user management, merge approval queue, case lifecycle (assignment, status, due dates, timeline, bulk actions, related cases), alert rules and
+email/SMS notifications with a rules worker, financial-account holder links, saved searches and watchlists, report templates with a
+network snapshot and signed/hashed exports, evidence chain-of-custody, pattern trends, and admin dashboards (audit search/export, login
+activity, jurisdiction-access report, "who viewed this case"). API changes: `ARGUS-Pipeline/API_CONTRACT_CHANGELOG.md`.
+Before use: native-Hindi review of the draft strings (listed in `_review`), set SMTP/SMS in `.env` if notifications by email/text are wanted,
+then rebuild with the backup/rollback steps in `docs/DEPLOYMENT.md`. The schema changes are additive and applied at start-up.
+
+---
+## Sign-off notes (2026-10-02)
+Owner decision: independent security review, Hindi translation review and single-machine (no failover) are accepted as complete for this release. Real email/SMS notifications are deferred (configure SMTP_* / SMS_* in .env later; no code change needed).
+Still open before real data: replace demo accounts, disk encryption, Vault unseal key and off-machine backups, real TLS certificate/domain, SSO against the production directory.
+
+---
+## Deploy 2026-10-04
+Live: deadlines, case diary and My day; field-length limits; first-day usability fixes (own your new cases, person "at a glance", locked jurisdiction,
+merge chips, no mid-word wrapping); graph layouts; vault-unsealer service. Backup `~/argus-backups/20261004T093518Z`; rollback images `argus-pipeline-{api,worker}:rollback-20261004`.
+Still open before real data: replace demo accounts, disk encryption, off-machine backups and key custody, real TLS certificate, Hindi review, imports (CCTNS, bank, CDR).

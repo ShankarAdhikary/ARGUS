@@ -86,3 +86,36 @@ def test_forecast_requires_cross_jurisdiction_role(monkeypatch, client):
     assert r.status_code == 200 and r.json()["forecast"][0]["jurisdiction"] == "B"
     monkeypatch.setattr(geo_api, "_forecast", lambda j, d, t: {"found": False})
     assert client.get("/api/v1/analytics/risk-forecast", params={"jurisdiction": "Z"}, headers=_auth_headers("admin")).status_code == 404
+
+
+def test_hotspot_points_group_by_exact_place_and_describe_types():
+    import datetime
+    import geo_risk
+    rows = [
+        {"lat": 28.6139, "lon": 77.2090, "station": "Connaught Place", "jurisdiction": "Central", "filed_on": datetime.date(2026, 9, 1), "offense_categories": ["STALKING"], "geocode_level": "station"},
+        {"lat": 28.61392, "lon": 77.20904, "station": "Connaught Place", "jurisdiction": "Central", "filed_on": datetime.date(2026, 9, 5), "offense_categories": ["STALKING", "HARASSMENT"], "geocode_level": "station"},
+        {"lat": 28.5355, "lon": 77.3910, "station": "Noida Sector 20", "jurisdiction": "East", "filed_on": None, "offense_categories": ["ASSAULT"], "geocode_level": "district"},
+    ]
+    out = geo_risk.hotspot_points(rows, "WOMEN_SAFETY")
+    top = out["places"][0]
+    assert top["count"] == 2 and top["name"] == "Connaught Place" and top["latest"] == "2026-09-05"
+    assert top["types"][0] == {"type": "STALKING", "count": 2} and top["precision"] == "station"
+    assert out["places"][1]["precision"] == "district" and "approximate" in out["places"][1]["precision_note"]
+    assert out["properties"]["firs"] == 3 and out["properties"]["places"] == 2
+    assert top["tier"] == "high" and out["places"][1]["tier"] == "low"
+
+
+def test_tier_rules():
+    import geo_risk
+    assert geo_risk.tier_for(1, [1, 1, 1]) == "high"          # all equal: nothing to separate
+    assert geo_risk.tier_for(1, [9, 1, 1, 1]) == "low"         # a single FIR is not a hotspot next to a busy place
+    assert geo_risk.tier_for(9, [9, 5, 1, 1, 1, 1]) == "high"
+    assert geo_risk.tier_for(0, []) == "low"
+
+
+def test_map_type_falls_back_to_crime_network_when_no_sections():
+    import geo_store
+    assert geo_store.categories_for({"network": "narcotics"}, []) == ["NARCOTICS"]
+    assert geo_store.categories_for({"network": "narcotics"}, ["STALKING"]) == ["STALKING"]
+    assert geo_store.categories_for({"network": "मादक"}, []) == []
+    assert geo_store.categories_for({}, []) == []

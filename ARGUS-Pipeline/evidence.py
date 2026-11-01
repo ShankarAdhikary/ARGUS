@@ -54,6 +54,11 @@ def record_upload(file_id: str, data: bytes, uploaded_by: str, case_id: Optional
             (file_id, file_sha256, case_id, uploaded_by, uploaded_at, prev_hash, row_hash, file_name, len(data), content_type),
         )
         inserted = cur.fetchone()
+        if case_id:                                   # the case timeline shows it too (same transaction: both or neither)
+            cur.execute(
+                "INSERT INTO case_events (case_id, event_type, actor, actor_id, detail) VALUES (%s, 'evidence_uploaded', %s, '', %s::jsonb)",
+                (case_id, uploaded_by, json.dumps({"file_id": file_id, "file_name": file_name, "sha256": file_sha256}, sort_keys=True)),
+            )
     return {"ledger_id": str(inserted["ledger_id"]), "file_id": file_id, "file_sha256": file_sha256, "row_hash": row_hash}
 
 

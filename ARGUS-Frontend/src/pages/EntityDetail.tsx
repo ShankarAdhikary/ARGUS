@@ -4,9 +4,12 @@ import PageHeader from "../components/PageHeader";
 import LeadNotice from "../components/LeadNotice";
 import NetworkGraph from "../components/NetworkGraph";
 import WsrsProfile from "../components/WsrsProfile";
-import { addCaseEntity, createAlertRule, getCase, listCases, logAudit, networkAccused, networkFinancial, networkPhone, searchMasterDossier } from "../lib/api";
+import AccountHolders from "../components/AccountHolders";
+import AddToWatchlist from "../components/AddToWatchlist";
+import { addCaseEntity, createAlertRule, getCase, listCases, listPatterns, logAudit, networkAccused, networkFinancial, networkPhone, searchMasterDossier } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import type { CaseDetail, CaseSummary, EntityType, GraphElements } from "../types";
+import { useT } from "../i18n";
+import type { CaseDetail, CaseSummary, EntityType, GraphElements, PatternRecord } from "../types";
 
 type Tab = "overview" | "relationships" | "cases" | "notes";
 
@@ -14,11 +17,14 @@ export default function EntityDetail() {
   const { type = "person", value = "" } = useParams<{ type: EntityType; value: string }>();
   const decodedValue = decodeURIComponent(value);
   const { user } = useAuth();
+  const t = useT();
   const [tab, setTab] = useState<Tab>("overview");
   const [record, setRecord] = useState<Record<string, unknown> | null>(null);
+  const [summary, setSummary] = useState<{ firs: number; phones: string[]; contacts: string[] } | null>(null);
   const [graph, setGraph] = useState<GraphElements>({ nodes: [], edges: [] });
   const [cases, setCases] = useState<CaseSummary[]>([]);
   const [caseDetails, setCaseDetails] = useState<CaseDetail[]>([]);
+  const [patterns, setPatterns] = useState<PatternRecord[]>([]);
   const [selectedCase, setSelectedCase] = useState("");
   const [status, setStatus] = useState("");
   const [loading, setLoading] = useState(true);
@@ -31,10 +37,14 @@ export default function EntityDetail() {
     searchMasterDossier(decodedValue),
     type === "phone" ? networkPhone(decodedValue) : type === "financial_account" ? networkFinancial(decodedValue) : networkAccused(decodedValue),
     listCases(),
-    ]).then(([dossier, network, caseList]) => {
+    listPatterns(),
+    ]).then(([dossier, network, caseList, patternList]) => {
       if (dossier?.dossier_records?.length) setRecord(dossier.dossier_records[0]);
       setGraph(buildGraph(type as EntityType, decodedValue, network));
+      const n = (network ?? {}) as { total_firs?: number; phones?: string[]; phone_contacts?: { target: string }[] };
+      setSummary(type === "person" && (n.total_firs || n.phones?.length) ? { firs: n.total_firs ?? 0, phones: n.phones ?? [], contacts: [...new Set((n.phone_contacts ?? []).map((c) => c.target))].slice(0, 5) } : null);
       setCases(caseList);
+      setPatterns(patternList.filter((pattern) => pattern.entities.includes(decodedValue)));
       // Sensitive cases need a justification, so never open them implicitly from here
       // (it would only trigger a 428 and a "denied" audit entry per case).
       Promise.all(caseList.filter((c) => !c.is_sensitive).map((c) => getCase(c.case_id).catch(() => null))).then((details) =>
@@ -51,6 +61,10 @@ export default function EntityDetail() {
   const linkedCases = useMemo(
     () => caseDetails.filter((c) => c.entities.some((e) => e.entity_value === decodedValue)),
     [caseDetails, decodedValue]
+  );
+  const linkedPatterns = useMemo(
+    () => patterns.slice().sort((a, b) => b.confidence - a.confidence),
+    [patterns]
   );
 
   async function pinToCase() {
@@ -89,19 +103,62 @@ export default function EntityDetail() {
       {type === "person" && <WsrsProfile person={decodedValue} />}
 
       <div className="tab-bar">
-        {(["overview", "relationships", "cases", "notes"] as Tab[]).map((t) => (
-          <button key={t} className={`tab ${tab === t ? "tab-active" : ""}`} onClick={() => setTab(t)}>{t}</button>
+        {(["overview", "relationships", "cases", "notes"] as Tab[]).map((tb) => (
+          <button key={tb} className={`tab ${tab === tb ? "tab-active" : ""}`} onClick={() => setTab(tb)}>{tb}</button>
         ))}
       </div>
 
+      {tab === "overview" && summary && (
+        <section className="card" style={{ marginBottom: 14 }} aria-labelledby="glance-h">
+          <h2 id="glance-h" className="card-heading">{t("ux.glance")}</h2>
+          <dl className="glance">
+            <div><dt>{t("ux.glance_firs")}</dt><dd>{summary.firs}</dd></div>
+            <div><dt>{t("ux.glance_cases")}</dt><dd>{linkedCases.length}</dd></div>
+            <div><dt>{t("ux.glance_phones")}</dt><dd>{summary.phones.length ? summary.phones.map((p, i) => <span key={p}>{i ? ", " : ""}<Link to={`/entity/phone/${encodeURIComponent(p)}`}>{p}</Link></span>) : t("ux.glance_none")}</dd></div>
+            <div><dt>{t("ux.glance_contacts")}</dt><dd>{summary.contacts.length ? summary.contacts.map((p, i) => <span key={p}>{i ? ", " : ""}<Link to={`/entity/phone/${encodeURIComponent(p)}`}>{p}</Link></span>) : t("ux.glance_none")}</dd></div>
+          </dl>
+          <p className="hint">{t("ux.glance_in_scope")}</p>
+        </section>
+      )}
+
+      {tab === "overview" && (
+        <section className="card entity-activity-card" aria-labelledby="activity-h">
+          <div className="entity-activity-heading">
+            <div>
+              <span className="section-label">Unified activity</span>
+              <h2 id="activity-h" className="card-heading">What ARGUS has connected</h2>
+            </div>
+            <span className="hint">{linkedPatterns.length} lead{linkedPatterns.length === 1 ? "" : "s"}</span>
+          </div>
+          {linkedPatterns.length ? (
+            <div className="entity-activity-list">
+              {linkedPatterns.slice(0, 4).map((pattern) => (
+                <Link key={pattern.pattern_id} to={`/patterns/${pattern.pattern_id}`} className="entity-activity-row">
+                  <span>
+                    <strong>{pattern.pattern_type.replace(/_/g, " ")}</strong>
+                    <small>{pattern.description}</small>
+                  </span>
+                  <span className={`status-pill status-${pattern.status === "new" ? "open" : pattern.status}`}>{Math.round(pattern.confidence * 100)}%</span>
+                </Link>
+              ))}
+              {linkedPatterns.length > 4 && <Link className="link-btn" to="/patterns">View all pattern leads →</Link>}
+            </div>
+          ) : (
+            <p className="hint">No analytical pattern currently includes this exact entity. This is not evidence that the entity is unrelated.</p>
+          )}
+          <p className="entity-activity-disclaimer">Analytical leads are hypotheses. Verify each result against the source record before taking action.</p>
+        </section>
+      )}
+
       {tab === "overview" && (
         <section className="card">
+          {record && summary && <h2 className="card-heading">{t("ux.latest_record")}</h2>}
           {record ? (
             <dl className="kv-grid">
               {Object.entries(record)
                 .filter(([k]) => k !== "Image")
                 .map(([k, v]) => (
-                  <div key={k}>
+                  <div key={k} className={/description|text/i.test(k) ? "kv-wide" : undefined}>
                     <dt>{k.replace(/_/g, " ")}</dt>
                     <dd>{String(v)}</dd>
                   </div>
@@ -112,6 +169,9 @@ export default function EntityDetail() {
           )}
         </section>
       )}
+
+      {tab === "overview" && <p style={{ marginTop: 12 }}><AddToWatchlist entity={{ type, value: decodedValue }} /></p>}
+      {tab === "overview" && type === "financial_account" && <AccountHolders accountId={decodedValue} />}
 
       {tab === "relationships" && (
         <section className="card">

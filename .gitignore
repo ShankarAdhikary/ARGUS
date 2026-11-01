@@ -1,22 +1,20 @@
-# secrets & local config
 .env
 .env.*
 !.env.example
 
-# dependencies / build output
+# dependencies & build output
 node_modules/
 dist/
-.venv/
 __pycache__/
 *.pyc
 .pytest_cache/
+.venv/
 *.tsbuildinfo
-ARGUS-Frontend/vite.config.js
-ARGUS-Frontend/vite.config.d.ts
+.DS_Store
 
-# runtime data (uploaded photos, face index, audit-log backups)
+# runtime data and local certificates
 uploads/
 backups/
-
-.DS_Store
-!ARGUS-Frontend/.env.production
+ARGUS-Pipeline/uploads/
+ARGUS-Pipeline/nginx/certs/
+ARGUS-Pipeline/data/demo/

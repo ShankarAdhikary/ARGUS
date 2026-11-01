@@ -14,6 +14,8 @@ export default function PatternDetail() {
   const [pattern, setPattern] = useState<PatternRecord | null>(null);
   const [graph, setGraph] = useState<GraphElements>({ nodes: [], edges: [] });
   const [error, setError] = useState("");
+  const [reviewNote, setReviewNote] = useState("");
+  const [reviewError, setReviewError] = useState("");
 
   useEffect(() => {
     async function load() {
@@ -69,8 +71,14 @@ export default function PatternDetail() {
 
   async function act(verdict: "useful" | "false_positive" | "escalated") {
     if (!pattern) return;
+    if (verdict !== "useful" && !reviewNote.trim()) {
+      setReviewError("Add a short reason before dismissing or escalating this lead.");
+      return;
+    }
     try {
-      setPattern(await patternFeedback(pattern.pattern_id, verdict));
+      setReviewError("");
+      setPattern(await patternFeedback(pattern.pattern_id, verdict, reviewNote.trim()));
+      setReviewNote("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save your verdict.");
     }
@@ -78,6 +86,7 @@ export default function PatternDetail() {
 
   if (error) return <main><p className="error" role="alert">{error}</p></main>;
   if (!pattern) return <main><p className="hint">Loading pattern…</p></main>;
+  const signals = explainSignals(pattern);
 
   return (
     <main>
@@ -90,15 +99,32 @@ export default function PatternDetail() {
         <section className="card">
           <p className="section-label">Why this was flagged</p>
           <p>{pattern.explanation}</p>
+          <div className="evidence-signals" aria-labelledby="signals-heading">
+            <div className="evidence-signals-heading">
+              <p id="signals-heading" className="section-label">Explainable signals</p>
+              <span className="hint">Derived from visible records</span>
+            </div>
+            <ul>
+              {signals.map((signal) => <li key={signal.label}><strong>{signal.label}</strong><span>{signal.value}</span></li>)}
+            </ul>
+            <p className="evidence-signals-note">These signals explain why the lead was surfaced. They are not proof of wrongdoing.</p>
+          </div>
           <p className="section-label" style={{ marginTop: 18 }}>Entities involved</p>
           <div className="filter-chips">
             {Array.from(new Set(pattern.entities)).map((e) => <SourceChip key={e} label={e} />)}
           </div>
           <div className="page-actions" style={{ marginTop: 18 }}>
+            <label className="review-note-label">Review note
+              <textarea rows={2} maxLength={2000} value={reviewNote} onChange={(event) => setReviewNote(event.target.value)} placeholder="Why should this lead be confirmed, dismissed, or escalated?" />
+            </label>
+            {reviewError && <p className="error" role="alert">{reviewError}</p>}
             <button onClick={() => act("useful")}>Confirm as useful lead</button>
             <button className="secondary" onClick={() => act("false_positive")}>Dismiss as false positive</button>
             <button className="secondary" onClick={() => act("escalated")}>Escalate to supervisor</button>
           </div>
+          {pattern.reviewed_by && (
+            <p className="hint review-context">Reviewed by {pattern.reviewed_by}{pattern.reviewed_at ? ` · ${new Date(pattern.reviewed_at).toLocaleString()}` : ""}{pattern.review_note ? ` · ${pattern.review_note}` : ""}</p>
+          )}
         </section>
         <section className="card">
           <p className="section-label">Supporting sub-graph</p>
@@ -109,6 +135,23 @@ export default function PatternDetail() {
       <Link className="view-all" to="/patterns">← Back to patterns</Link>
     </main>
   );
+}
+
+function explainSignals(pattern: PatternRecord): Array<{ label: string; value: string }> {
+  const sourceSignals: Record<string, string> = {
+    burner_heuristic: "High-volume outbound phone activity",
+    centrality: "Graph centrality ranking",
+    co_location: "Repeated proximity across source events",
+    financial_cluster: "Recurring transaction structure",
+    graph_recurrence: "Repeated graph relationship",
+    co_accused: "Shared FIR co-accused relationship",
+  };
+  return [
+    { label: "Detection method", value: sourceSignals[pattern.source] ?? "Pattern analysis" },
+    { label: "Entities linked", value: `${new Set(pattern.entities).size} distinct ${new Set(pattern.entities).size === 1 ? "entity" : "entities"}` },
+    { label: "Confidence", value: `${Math.round(pattern.confidence * 100)}% · ${pattern.confidence >= 0.75 ? "high" : pattern.confidence >= 0.5 ? "medium" : "low"} tier` },
+    { label: "Review state", value: pattern.status === "new" ? "Awaiting human review" : `Marked ${pattern.status.replace("_", " ")}` },
+  ];
 }
 
 function guessType(value: string): EntityType {

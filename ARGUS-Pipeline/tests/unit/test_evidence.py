@@ -62,8 +62,18 @@ def test_record_upload_chains_to_previous_row(monkeypatch):
     ctx = MagicMock(__enter__=MagicMock(return_value=cur), __exit__=MagicMock(return_value=False))
     monkeypatch.setattr(evidence, "get_cursor", lambda **kw: ctx)
     out = evidence.record_upload("raw/x", b"data", "U", CASE)
-    insert_args = cur.execute.call_args_list[-1].args[1]
+    insert_args = next(c for c in cur.execute.call_args_list if "INSERT INTO evidence_ledger" in c.args[0]).args[1]
     assert out["file_sha256"] == evidence.sha256_hex(b"data") and insert_args[5] == "prevhash" and insert_args[6] == out["row_hash"]
+    event = next(c for c in cur.execute.call_args_list if "INSERT INTO case_events" in c.args[0])
+    assert "evidence_uploaded" in event.args[0] and event.args[1][0] == CASE and event.args[1][1] == "U"          # the case timeline records the upload too
+
+
+def test_an_upload_not_tied_to_a_case_adds_no_timeline_event(monkeypatch):
+    cur = MagicMock()
+    cur.fetchone.side_effect = [None, {"ledger_id": "L", "seq": 1}]
+    monkeypatch.setattr(evidence, "get_cursor", lambda **kw: MagicMock(__enter__=MagicMock(return_value=cur), __exit__=MagicMock(return_value=False)))
+    evidence.record_upload("raw/y", b"data", "U", None)
+    assert not any("case_events" in c.args[0] for c in cur.execute.call_args_list)
 
 
 def test_verify_delta_messages():
@@ -113,3 +123,39 @@ def test_ledger_endpoint_filters_case_and_reports_chain(monkeypatch, client):
     body = client.get("/api/v1/evidence/ledger", params={"case_id": CASE}, headers=_auth_headers("investigator")).json()
     assert len(body["entries"]) == 2 and body["chain"]["valid"] and all(e["row_ok"] for e in body["entries"])
     assert "file_sha256" in body["entries"][0]
+
+
+# ---- custody -----------------------------------------------------------------------------------------------------------
+
+def _row(i, **kw):
+    base = {"ledger_id": f"L{i}", "seq": i, "file_id": f"raw/f{i}", "file_name": f"f{i}.json", "file_sha256": "a" * 64, "case_id": CASE, "uploaded_by": "Rahul", "uploaded_at": datetime(2026, 9, i + 1, tzinfo=timezone.utc),
+            "prev_hash": f"h{i - 1}" if i else None, "row_hash": f"h{i}", "size_bytes": 10, "content_type": "application/json", "row_ok": True}
+    return {**base, **kw}
+
+
+def test_custody_orders_upload_verifications_and_reports_and_links_the_chain():
+    chain = [_row(0), _row(1), _row(2)]
+    verifs = [{"actor": "Rita", "detail": {"intact": True, "file_matches": True, "chain_valid": True}, "occurred_at": datetime(2026, 9, 5, tzinfo=timezone.utc)},
+              {"actor": "Sam", "detail": {"intact": False, "file_matches": False, "chain_valid": True}, "occurred_at": datetime(2026, 9, 9, tzinfo=timezone.utc)}]
+    exports = [{"export_id": "E1", "exported_by": "Rahul", "exported_at": datetime(2026, 9, 7, tzinfo=timezone.utc), "template": "dossier", "format": "pdf"},
+               {"export_id": "E0", "exported_by": "Old", "exported_at": datetime(2026, 8, 1, tzinfo=timezone.utc), "template": "brief", "format": "pdf"}]   # before the upload: not about this file
+    out = evidence_api.build_custody(chain[1], chain, verifs, exports)
+    assert [e["kind"] for e in out["events"]] == ["uploaded", "verified", "included_in_report", "verified"]
+    assert [e["by"] for e in out["events"]] == ["Rahul", "Rita", "Rahul", "Sam"]
+    assert out["last_verified"]["by"] == "Sam" and out["last_verified"]["detail"]["intact"] is False
+    assert out["position"] == {"seq": 1, "previous_file": "f0.json", "previous_row_ok": True, "next_file": "f2.json", "link_to_previous_ok": True}
+
+
+def test_custody_flags_a_broken_link_and_handles_the_first_and_last_entries():
+    chain = [_row(0), _row(1, prev_hash="WRONG", row_ok=False), _row(2)]
+    assert evidence_api.build_custody(chain[1], chain, [], [])["position"]["link_to_previous_ok"] is False
+    first = evidence_api.build_custody(chain[0], chain, [], [])["position"]
+    assert first["previous_file"] is None and first["link_to_previous_ok"] is True and first["next_file"] == "f1.json"
+    last = evidence_api.build_custody(chain[2], chain, [], [])
+    assert last["position"]["next_file"] is None and last["last_verified"] is None
+
+
+def test_custody_endpoint_is_authenticated_and_validates():
+    client = TestClient(__import__("main").app)
+    assert client.get("/api/v1/evidence/custody?case_id=c&file_id=f").status_code in (401, 403)
+    assert client.get("/api/v1/evidence/custody?file_id=f", headers=_auth_headers()).status_code == 422

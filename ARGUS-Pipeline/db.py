@@ -104,6 +104,23 @@ CREATE TABLE IF NOT EXISTS cases (
     opened_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Case management: assignment, due date, priority (case_lifecycle_api.py).
+ALTER TABLE cases ADD COLUMN IF NOT EXISTS assigned_to_id TEXT;
+ALTER TABLE cases ADD COLUMN IF NOT EXISTS assigned_to TEXT;
+ALTER TABLE cases ADD COLUMN IF NOT EXISTS due_date DATE;
+ALTER TABLE cases ADD COLUMN IF NOT EXISTS priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('low', 'normal', 'high', 'urgent'));
+ALTER TABLE cases ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ;
+ALTER TABLE cases ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+CREATE INDEX IF NOT EXISTS cases_assigned_idx ON cases (assigned_to_id) WHERE assigned_to_id IS NOT NULL;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS active BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS deactivated_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS deactivated_by TEXT;
+
 CREATE TABLE IF NOT EXISTS case_entity_links (
     id SERIAL PRIMARY KEY,
     case_id UUID NOT NULL REFERENCES cases(case_id) ON DELETE CASCADE,
@@ -121,6 +138,48 @@ CREATE TABLE IF NOT EXISTS case_notes (
     content TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- What happened on a case, in order. Append-only for the application role (see the REVOKE in the RLS block).
+CREATE TABLE IF NOT EXISTS case_events (
+    event_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    case_id UUID NOT NULL REFERENCES cases(case_id) ON DELETE CASCADE,
+    event_type TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    actor_id TEXT,
+    detail JSONB NOT NULL DEFAULT '{}'::jsonb,
+    occurred_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+);
+CREATE INDEX IF NOT EXISTS case_events_case_idx ON case_events (case_id, occurred_at DESC);
+
+-- Dates that must not be missed on a case (charge-sheet, hearings, notices, bank-freeze requests).
+CREATE TABLE IF NOT EXISTS case_deadlines (
+    deadline_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    case_id UUID NOT NULL REFERENCES cases(case_id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('chargesheet', 'court_hearing', 'notice', 'bank_freeze', 'other')),
+    title TEXT NOT NULL,
+    due_on DATE NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'done', 'cancelled')),
+    note TEXT,
+    created_by TEXT NOT NULL,
+    created_by_id TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    closed_by TEXT,
+    closed_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS case_deadlines_case_idx ON case_deadlines (case_id, due_on);
+CREATE INDEX IF NOT EXISTS case_deadlines_pending_idx ON case_deadlines (due_on) WHERE status = 'pending';
+
+-- The case diary: dated entries that are never edited or deleted once written.
+CREATE TABLE IF NOT EXISTS case_diary (
+    entry_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    case_id UUID NOT NULL REFERENCES cases(case_id) ON DELETE CASCADE,
+    entry_date DATE NOT NULL,
+    content TEXT NOT NULL,
+    author TEXT NOT NULL,
+    author_id TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+);
+CREATE INDEX IF NOT EXISTS case_diary_case_idx ON case_diary (case_id, entry_date DESC, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS audit_log (
     audit_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -173,6 +232,33 @@ CREATE TABLE IF NOT EXISTS resolution_decisions (
     decided_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Proposals to treat two Suspect graph nodes (keyed by name) as one person. Proposal only: nothing is merged here.
+CREATE TABLE IF NOT EXISTS merge_requests (
+    merge_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    case_id UUID NOT NULL REFERENCES cases(case_id) ON DELETE CASCADE,
+    primary_suspect_id TEXT NOT NULL,
+    duplicate_suspect_id TEXT NOT NULL,
+    reason TEXT NOT NULL CHECK (char_length(reason) BETWEEN 1 AND 500),
+    status TEXT NOT NULL DEFAULT 'pending_approval' CHECK (status IN ('pending_approval', 'approved', 'rejected')),
+    created_by TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    approved_by TEXT,
+    approved_at TIMESTAMPTZ,
+    CHECK (primary_suspect_id <> duplicate_suspect_id)
+);
+CREATE INDEX IF NOT EXISTS merge_requests_case_idx ON merge_requests (case_id, created_at DESC);
+-- Approval workflow (merge_api.py): who proposed (by id, so a person cannot approve their own), who decided, and reversal.
+ALTER TABLE merge_requests ADD COLUMN IF NOT EXISTS created_by_id TEXT;
+ALTER TABLE merge_requests ADD COLUMN IF NOT EXISTS decided_by TEXT;
+ALTER TABLE merge_requests ADD COLUMN IF NOT EXISTS decided_by_id TEXT;
+ALTER TABLE merge_requests ADD COLUMN IF NOT EXISTS decided_at TIMESTAMPTZ;
+ALTER TABLE merge_requests ADD COLUMN IF NOT EXISTS decision_note TEXT;
+ALTER TABLE merge_requests ADD COLUMN IF NOT EXISTS reverted_by TEXT;
+ALTER TABLE merge_requests ADD COLUMN IF NOT EXISTS reverted_at TIMESTAMPTZ;
+ALTER TABLE merge_requests ADD COLUMN IF NOT EXISTS revert_note TEXT;
+ALTER TABLE merge_requests DROP CONSTRAINT IF EXISTS merge_requests_status_check;
+ALTER TABLE merge_requests ADD CONSTRAINT merge_requests_status_check CHECK (status IN ('pending_approval', 'approved', 'rejected', 'reverted'));
+
 CREATE TABLE IF NOT EXISTS alert_rules (
     rule_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     entity_value TEXT NOT NULL,
@@ -189,9 +275,109 @@ CREATE TABLE IF NOT EXISTS alerts (
     read_status BOOLEAN NOT NULL DEFAULT FALSE
 );
 
+-- Alerts and rules belong to a person (alerts_api.py). Rows from before ownership existed have owner_id NULL: only cross-jurisdiction roles see them.
+ALTER TABLE alert_rules ADD COLUMN IF NOT EXISTS name TEXT;
+ALTER TABLE alert_rules ADD COLUMN IF NOT EXISTS rule_type TEXT NOT NULL DEFAULT 'entity';
+ALTER TABLE alert_rules ADD COLUMN IF NOT EXISTS params JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE alert_rules ADD COLUMN IF NOT EXISTS owner_id TEXT;
+ALTER TABLE alert_rules ADD COLUMN IF NOT EXISTS owner_role TEXT;
+ALTER TABLE alert_rules ADD COLUMN IF NOT EXISTS owner_jurisdiction TEXT;
+ALTER TABLE alert_rules ADD COLUMN IF NOT EXISTS notify_email BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE alert_rules ADD COLUMN IF NOT EXISTS notify_sms BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE alert_rules ADD COLUMN IF NOT EXISTS active BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE alert_rules ADD COLUMN IF NOT EXISTS last_evaluated_at TIMESTAMPTZ;
+ALTER TABLE alert_rules ALTER COLUMN entity_value DROP NOT NULL;
+ALTER TABLE alert_rules DROP CONSTRAINT IF EXISTS alert_rules_rule_type_check;
+ALTER TABLE alert_rules ADD CONSTRAINT alert_rules_rule_type_check CHECK (rule_type IN ('entity', 'burner_phone', 'pattern', 'saved_search'));
+CREATE INDEX IF NOT EXISTS alert_rules_owner_idx ON alert_rules (owner_id);
+ALTER TABLE alerts ADD COLUMN IF NOT EXISTS owner_id TEXT;
+ALTER TABLE alerts ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'watch';
+ALTER TABLE alerts ADD COLUMN IF NOT EXISTS title TEXT;
+ALTER TABLE alerts ADD COLUMN IF NOT EXISTS link TEXT;
+ALTER TABLE alerts ADD COLUMN IF NOT EXISTS severity TEXT NOT NULL DEFAULT 'normal';
+ALTER TABLE alerts ADD COLUMN IF NOT EXISTS dedupe_key TEXT;
+ALTER TABLE alerts ALTER COLUMN entity_value DROP NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS alerts_dedupe_idx ON alerts (owner_id, dedupe_key) WHERE dedupe_key IS NOT NULL;
+CREATE INDEX IF NOT EXISTS alerts_owner_idx ON alerts (owner_id, triggered_at DESC);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS notify_email BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS notify_sms BOOLEAN NOT NULL DEFAULT false;
+
+-- Outbox for email / SMS. Content is generic by design (delivery.py): a message says THAT something needs attention, never WHAT.
+CREATE TABLE IF NOT EXISTS notifications (
+    notification_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id TEXT NOT NULL,
+    channel TEXT NOT NULL CHECK (channel IN ('email', 'sms')),
+    alert_id UUID,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'sent', 'failed', 'skipped')),
+    attempts INT NOT NULL DEFAULT 0,
+    last_error TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    sent_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS notifications_pending_idx ON notifications (next_attempt_at) WHERE status = 'pending';
+
+-- Saved searches re-run on a schedule (as their owner, limited to the owner's jurisdiction) and alert when NEW results appear.
+CREATE TABLE IF NOT EXISTS saved_searches (
+    search_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    owner_id TEXT NOT NULL,
+    owner_role TEXT,
+    owner_jurisdiction TEXT,
+    name TEXT NOT NULL,
+    query TEXT NOT NULL,
+    notify BOOLEAN NOT NULL DEFAULT false,
+    seen_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+    last_run_at TIMESTAMPTZ,
+    last_count INT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS saved_searches_owner_idx ON saved_searches (owner_id);
+
+-- Private lists of entities to watch. An item appearing in newly ingested data alerts the list's owner.
+CREATE TABLE IF NOT EXISTS watchlists (
+    watchlist_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    owner_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (owner_id, name)
+);
+CREATE TABLE IF NOT EXISTS watchlist_items (
+    item_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    watchlist_id UUID NOT NULL REFERENCES watchlists(watchlist_id) ON DELETE CASCADE,
+    entity_type TEXT NOT NULL,
+    entity_value TEXT NOT NULL,
+    entity_key TEXT GENERATED ALWAYS AS (lower(entity_value)) STORED,
+    note TEXT,
+    added_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (watchlist_id, entity_type, entity_key)
+);
+CREATE INDEX IF NOT EXISTS watchlist_items_key_idx ON watchlist_items (entity_key);
+
+-- Every report handed to an officer: who, when, which template, and the SHA-256 + HMAC of the exact bytes (report_signing.py). Append-only.
+CREATE TABLE IF NOT EXISTS report_exports (
+    export_id UUID PRIMARY KEY,
+    case_id UUID NOT NULL REFERENCES cases(case_id) ON DELETE CASCADE,
+    exported_by TEXT NOT NULL,
+    exported_by_id TEXT,
+    exported_at TIMESTAMPTZ NOT NULL,
+    template TEXT NOT NULL,
+    format TEXT NOT NULL CHECK (format IN ('pdf', 'docx')),
+    sections JSONB NOT NULL DEFAULT '[]'::jsonb,
+    sha256 TEXT NOT NULL,
+    signature TEXT NOT NULL,
+    size_bytes INT NOT NULL,
+    justification TEXT
+);
+CREATE INDEX IF NOT EXISTS report_exports_case_idx ON report_exports (case_id, exported_at DESC);
+CREATE INDEX IF NOT EXISTS report_exports_sha_idx ON report_exports (sha256);
+
 CREATE TABLE IF NOT EXISTS pattern_feedback (
     pattern_id TEXT PRIMARY KEY,
     verdict TEXT NOT NULL,
+    review_note TEXT,
+    reviewed_by TEXT,
+    reviewed_at TIMESTAMPTZ,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 """
@@ -243,6 +429,35 @@ ALTER TABLE case_notes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE case_notes FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS case_notes_scope ON case_notes;
 CREATE POLICY case_notes_scope ON case_notes USING ({child.format(table='case_notes')}) WITH CHECK ({child.format(table='case_notes')});
+
+ALTER TABLE case_deadlines ENABLE ROW LEVEL SECURITY;
+ALTER TABLE case_deadlines FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS case_deadlines_scope ON case_deadlines;
+CREATE POLICY case_deadlines_scope ON case_deadlines USING ({child.format(table='case_deadlines')}) WITH CHECK ({child.format(table='case_deadlines')});
+REVOKE DELETE, TRUNCATE ON case_deadlines FROM {RLS_ROLE};
+
+ALTER TABLE case_diary ENABLE ROW LEVEL SECURITY;
+ALTER TABLE case_diary FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS case_diary_scope ON case_diary;
+CREATE POLICY case_diary_scope ON case_diary USING ({child.format(table='case_diary')}) WITH CHECK ({child.format(table='case_diary')});
+REVOKE UPDATE, DELETE, TRUNCATE ON case_diary FROM {RLS_ROLE};
+
+ALTER TABLE case_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE case_events FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS case_events_scope ON case_events;
+CREATE POLICY case_events_scope ON case_events USING ({child.format(table='case_events')}) WITH CHECK ({child.format(table='case_events')});
+REVOKE UPDATE, DELETE, TRUNCATE ON case_events FROM {RLS_ROLE};
+
+ALTER TABLE report_exports ENABLE ROW LEVEL SECURITY;
+ALTER TABLE report_exports FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS report_exports_scope ON report_exports;
+CREATE POLICY report_exports_scope ON report_exports USING ({child.format(table='report_exports')}) WITH CHECK ({child.format(table='report_exports')});
+REVOKE UPDATE, DELETE, TRUNCATE ON report_exports FROM {RLS_ROLE};
+
+ALTER TABLE merge_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE merge_requests FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS merge_requests_scope ON merge_requests;
+CREATE POLICY merge_requests_scope ON merge_requests USING ({child.format(table='merge_requests')}) WITH CHECK ({child.format(table='merge_requests')});
 """
 
 

@@ -53,6 +53,16 @@ def upsert_sighting(event_id: str, suspect: str, camera_id: Optional[str], seen_
         )
 
 
+def categories_for(record: dict, charge_categories: list[str]) -> list[str]:
+    """Offence types for the map: the categories from IPC/BNS sections when the FIR cites any, otherwise the record's own crime
+    network label (narcotics, hawala, cybercrime ...) so a FIR without section numbers still has a type."""
+    cats = [c for c in charge_categories if c]
+    network = str(record.get("network") or "").strip().upper().replace(" ", "_")
+    if not cats and network.isascii() and network.replace("_", "").isalpha() and 3 <= len(network) <= 40:
+        cats = [network]
+    return cats
+
+
 def ws_categories(categories: list[str]) -> bool:
     return any(c in WS_CATEGORIES for c in categories)
 
@@ -71,3 +81,42 @@ def fir_points(category: str, scope: Optional[str]) -> list[tuple[float, float]]
             {"scope": scope, "cat": category},
         )
         return [(r["lat"], r["lon"]) for r in cur.fetchall()]
+
+
+def hotspot_rows(category: str, scope: Optional[str], limit: int = 50000) -> list[dict]:
+    """One row per geocoded FIR of the category (optionally one jurisdiction), for grouping by exact place."""
+    with get_cursor() as cur:
+        cur.execute(
+            """
+            SELECT ST_Y(location::geometry) AS lat, ST_X(location::geometry) AS lon, station, jurisdiction, filed_on,
+                   offense_categories, geocode_level
+            FROM firs
+            WHERE location IS NOT NULL
+              AND (%(scope)s::text IS NULL OR jurisdiction = %(scope)s)
+              AND (CASE WHEN %(cat)s = 'WOMEN_SAFETY' THEN is_women_safety ELSE %(cat)s = ANY(offense_categories) END)
+            ORDER BY filed_on DESC NULLS LAST
+            LIMIT %(limit)s
+            """,
+            {"scope": scope, "cat": category, "limit": limit},
+        )
+        return [dict(r) for r in cur.fetchall()]
+
+
+def category_counts(scope: Optional[str]) -> list[dict]:
+    """Offence categories present among geocoded FIRs, with counts, so the map can offer a type filter."""
+    with get_cursor() as cur:
+        cur.execute(
+            """
+            SELECT c AS category, count(*) AS n FROM firs, unnest(offense_categories) AS c
+            WHERE location IS NOT NULL AND (%(scope)s::text IS NULL OR jurisdiction = %(scope)s)
+            GROUP BY c ORDER BY n DESC
+            """,
+            {"scope": scope},
+        )
+        out = [{"category": r["category"], "count": r["n"]} for r in cur.fetchall()]
+        cur.execute(
+            "SELECT count(*) AS n FROM firs WHERE location IS NOT NULL AND is_women_safety AND (%(scope)s::text IS NULL OR jurisdiction = %(scope)s)",
+            {"scope": scope},
+        )
+        ws = cur.fetchone()["n"]
+    return ([{"category": "WOMEN_SAFETY", "count": ws}] if ws else []) + out

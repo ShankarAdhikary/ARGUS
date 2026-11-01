@@ -846,8 +846,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Generate ARGUS demo dataset (1 000+ records, all validation rules satisfied)"
     )
-    parser.add_argument("--out", type=Path, default=Path("."),
-                        help="Output directory (default: current directory)")
+    parser.add_argument("--out", type=Path, default=Path(__file__).parent / "data" / "demo",
+                        help="Output directory (default: data/demo next to this script)")
     parser.add_argument("--firs-per-network", type=int, default=250,
                         help="FIRs per network (default 250 → 1250 total)")
     parser.add_argument("--cdr-days", type=int, default=90,

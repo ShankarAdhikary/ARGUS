@@ -11,6 +11,22 @@ import type {
   EntityType,
   IngestionHealth,
   PatternRecord,
+  PatternTimeline,
+  MergeRequestRecord,
+  MergeStatus,
+  RelatedCase,
+  Officer,
+  BulkResult,
+  AccountHolder,
+  ManagedUser,
+  AlertRuleType,
+  NotificationPrefs,
+  RulePreview,
+  SavedSearch,
+  EvidenceCustody,
+  SavedSearchRun,
+  Watchlist,
+  WatchlistItem,
   RepeatVictimsResponse,
   WsrsBreakdown,
   HotspotCollection,
@@ -29,10 +45,10 @@ import type {
   Role,
 } from "../types";
 
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
+import { API_BASE_URL, TOKEN_KEY, USER_KEY } from "./session";
+import { clearOidcSession, ensureFreshToken, oidcSessionActive, refreshAccessToken } from "./oidcSession";
 
-const TOKEN_KEY = "argus_token";
-const USER_KEY = "argus_user";
+export { API_BASE_URL };
 
 export function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
@@ -51,13 +67,15 @@ export function storeSession(token: string, user: AuthUser): void {
 export function clearSession(): void {
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(USER_KEY);
+  clearOidcSession();
 }
 
 const REQUEST_TIMEOUT_MS = 30_000;
 // Face-model inference on CPU can take a while, especially on the first call after a restart.
 const BIOMETRIC_TIMEOUT_MS = 120_000;
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+async function request<T>(path: string, options: RequestInit = {}, retried = false): Promise<T> {
+  await ensureFreshToken();                      // single sign-on sessions renew shortly before the access token expires
   const token = getToken();
   const headers = new Headers(options.headers);
   if (token) headers.set("Authorization", `Bearer ${token}`);
@@ -87,6 +105,8 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   // Session expired — redirect to login without throwing a cryptic error
   // Wrong passwords / wrong MFA codes are 401s too, but they are form errors, not an expired session.
   if (response.status === 401 && !path.startsWith("/api/v1/auth/login") && !path.startsWith("/api/v1/auth/mfa/")) {
+    // A single sign-on session may only have an expired access token: renew once and repeat the call before giving up.
+    if (!retried && oidcSessionActive() && (await refreshAccessToken())) return request<T>(path, options, true);
     clearSession();
     const next = encodeURIComponent(window.location.pathname + window.location.search);
     window.location.replace(`/login?expired=1&next=${next}`);
@@ -103,7 +123,10 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     const message =
       detail !== undefined
         // Structured errors (e.g. a fingerprint that is too poor to enrol) carry their text in detail.message.
-        ? typeof detail === "object" && detail && "message" in detail ? String((detail as Record<string, unknown>).message) : String(detail)
+        ? Array.isArray(detail)
+          // FastAPI validation errors (422) arrive as a list of {msg, loc, ...}.
+          ? detail.map((d) => (d && typeof d === "object" && "msg" in d ? String((d as { msg: unknown }).msg).replace(/^Value error, /, "") : String(d))).join("; ")
+          : typeof detail === "object" && detail && "message" in detail ? String((detail as Record<string, unknown>).message) : String(detail)
         : typeof body === "object" && body && "message" in body
         ? String((body as Record<string, unknown>).message)
         : `Request failed (${response.status})`;
@@ -112,17 +135,20 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   return body as T;
 }
 
-async function requestBlob(path: string, options: RequestInit = {}): Promise<Blob> {
+async function requestBlob(path: string, options: RequestInit = {}): Promise<{ blob: Blob; headers: Headers }> {
+  await ensureFreshToken();
   const token = getToken();
   const headers = new Headers(options.headers);
   if (token) headers.set("Authorization", `Bearer ${token}`);
-  if (options.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   const response = await fetch(`${API_BASE_URL}${path}`, { ...options, headers });
   if (!response.ok) {
-    const body = await response.text();
-    throw new ApiError(body || `Request failed (${response.status})`, response.status);
+    const text = await response.text();
+    let message = text;
+    try { const d = (JSON.parse(text) as { detail?: unknown }).detail; if (typeof d === "string") message = d; } catch { /* not JSON */ }
+    throw new ApiError(message || `Request failed (${response.status})`, response.status);
   }
-  return response.blob();
+  return { blob: await response.blob(), headers: response.headers };
 }
 
 export class ApiError extends Error {
@@ -302,6 +328,17 @@ export function voiceprintEnroll(fields: { name: string; fir_id: string; lawful_
   return request<VoiceprintEnrollResult>("/api/v1/biometric/voice/enroll", { method: "POST", body: form });
 }
 
+export interface SightingAlert { type: string; suspect: string; explanation: string; sources: string[] }
+export interface SightingInput { suspect_name: string; camera_id: string; zone: string; timestamp: string }
+
+/** Log a manually entered sighting. `timestamp` must carry a UTC offset (toISOString() does). */
+export function logSighting(input: SightingInput) {
+  return request<{ status: string; suspect: string; alerts: SightingAlert[] }>("/api/v1/surveillance/event", {
+    method: "POST",
+    body: JSON.stringify({ ...input, match_confidence: 0 }),
+  });
+}
+
 export function biometricBulkZip(file: File) {
   const form = new FormData();
   form.append("file", file);
@@ -327,7 +364,8 @@ interface RawSession {
 
 export type LoginResult =
   | { kind: "session"; token: string; user: AuthUser }
-  | { kind: "mfa"; mfaToken: string; enrollment: boolean };
+  | { kind: "mfa"; mfaToken: string; enrollment: boolean }
+  | { kind: "password_change"; changeToken: string };
 
 export interface MfaSession { token: string; user: AuthUser; recoveryCodes?: string[]; recoveryCodesLeft?: number }
 
@@ -341,11 +379,13 @@ function toSession(r: RawSession): MfaSession {
 }
 
 export function login(employeeId: string, password: string): Promise<LoginResult> {
-  return request<RawSession | { mfa_required: true; enrollment_required: boolean; mfa_token: string }>(
+  return request<RawSession | { mfa_required: true; enrollment_required: boolean; mfa_token: string } | { password_change_required: true; change_token: string }>(
     "/api/v1/auth/login",
     { method: "POST", body: JSON.stringify({ employee_id: employeeId, password }) }
   ).then((r) =>
-    "mfa_required" in r
+    "password_change_required" in r
+      ? { kind: "password_change" as const, changeToken: r.change_token }
+      : "mfa_required" in r
       ? { kind: "mfa" as const, mfaToken: r.mfa_token, enrollment: r.enrollment_required }
       : { kind: "session" as const, ...toSession(r) }
   );
@@ -370,8 +410,12 @@ export function me() {
   return request<AuthUser>("/api/v1/auth/me");
 }
 
-export function listCases() {
-  return request<CaseSummary[]>("/api/v1/cases");
+export interface CaseFilters { status?: string; assigned_to?: string; priority?: string; overdue?: boolean; sort?: string }
+
+export function listCases(filters: CaseFilters = {}) {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(filters)) if (v !== undefined && v !== "" && v !== false) q.set(k, String(v));
+  return request<CaseSummary[]>(`/api/v1/cases${q.size ? `?${q}` : ""}`);
 }
 
 export function createCase(payload: Omit<CaseSummary, "case_id" | "opened_at" | "status">) {
@@ -381,6 +425,17 @@ export function createCase(payload: Omit<CaseSummary, "case_id" | "opened_at" | 
 export function getCase(caseId: string, justification?: string) {
   const qs = justification ? `?justification=${encodeURIComponent(justification)}` : "";
   return request<CaseDetail>(`/api/v1/cases/${encodeURIComponent(caseId)}${qs}`);
+}
+
+export interface CaseShare { share_url: string; token_expires_at: string; scope: "read" }
+export interface CaseShareCheck { valid: true; shared_by: string; expires_at: string; scope: "read" }
+
+export function createCaseShare(caseId: string, justification?: string) {
+  return request<CaseShare>(`/api/v1/cases/${encodeURIComponent(caseId)}/qr`, { method: "POST", body: JSON.stringify({ justification: justification || null }) });
+}
+
+export function checkCaseShare(caseId: string, token: string) {
+  return request<CaseShareCheck>(`/api/v1/cases/${encodeURIComponent(caseId)}/share/check?token=${encodeURIComponent(token)}`);
 }
 
 export function addCaseEntity(caseId: string, link: Omit<CaseEntityLink, "linked_at" | "linked_by">, actor: string) {
@@ -403,10 +458,20 @@ export function listPatterns() {
   return request<PatternRecord[]>("/api/v1/patterns");
 }
 
-export function patternFeedback(patternId: string, verdict: "useful" | "false_positive" | "escalated") {
+export function patternTimeline(patternType: string, fromDate?: string, toDate?: string, bucket: "week" | "month" = "week") {
+  const q = new URLSearchParams({ pattern_type: patternType, bucket });
+  if (fromDate) q.set("from_date", fromDate);
+  if (toDate) q.set("to_date", toDate);
+  return request<PatternTimeline>(`/api/v1/patterns/timeline?${q}`);
+}
+
+export const patternTrends = (bucket: "week" | "month" = "month") =>
+  request<{ bucket: string; types: { pattern_type: string; events: number; trend: NonNullable<PatternTimeline["trend"]> }[] }>(`/api/v1/patterns/trends?bucket=${bucket}`);
+
+export function patternFeedback(patternId: string, verdict: "useful" | "false_positive" | "escalated", note = "") {
   return request<PatternRecord>(`/api/v1/patterns/${encodeURIComponent(patternId)}/feedback`, {
     method: "POST",
-    body: JSON.stringify({ verdict }),
+    body: JSON.stringify({ verdict, note }),
   });
 }
 
@@ -493,8 +558,21 @@ export function listAlertRules() {
 }
 
 export function createAlertRule(entityValue: string) {
-  return request<AlertRule>("/api/v1/alerts/rules", { method: "POST", body: JSON.stringify({ entity_value: entityValue }) });
+  return request<AlertRule>("/api/v1/alerts/rules", { method: "POST", body: JSON.stringify({ rule_type: "entity", entity_value: entityValue }) });
 }
+
+export interface NewRule { rule_type: AlertRuleType; name?: string; entity_value?: string; params?: Record<string, unknown>; notify_email?: boolean; notify_sms?: boolean }
+export const createRule = (r: NewRule) => request<AlertRule>("/api/v1/alerts/rules", { method: "POST", body: JSON.stringify(r) });
+export const updateRule = (id: string, patch: { active?: boolean; name?: string; params?: Record<string, unknown>; notify_email?: boolean; notify_sms?: boolean }) =>
+  request<AlertRule>(`/api/v1/alerts/rules/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) });
+export const deleteRule = (id: string) => request<{ deleted: boolean }>(`/api/v1/alerts/rules/${encodeURIComponent(id)}`, { method: "DELETE" });
+export const previewRule = (rule_type: "burner_phone" | "pattern", params: Record<string, unknown>) =>
+  request<RulePreview>("/api/v1/alerts/rules/preview", { method: "POST", body: JSON.stringify({ rule_type, params }) });
+export const runRule = (id: string) => request<{ matches: number; created: number }>(`/api/v1/alerts/rules/${encodeURIComponent(id)}/run`, { method: "POST" });
+export const alertsUnreadCount = () => request<{ unread: number; high: number }>("/api/v1/alerts/unread-count");
+export const getNotificationPrefs = () => request<NotificationPrefs>("/api/v1/notifications/preferences");
+export const setNotificationPrefs = (notify_email: boolean, notify_sms: boolean) =>
+  request<{ notify_email: boolean; notify_sms: boolean }>("/api/v1/notifications/preferences", { method: "PUT", body: JSON.stringify({ notify_email, notify_sms }) });
 
 export function auditLog() {
   return request<AuditEntry[]>("/api/v1/audit");
@@ -515,17 +593,35 @@ export function ingestionHealth() {
 
 export type ReportFormat = "pdf" | "docx";
 
+export type ReportTemplate = "brief" | "dossier" | "custom";
+
 export interface ReportExportResult {
   mode: ReportFormat;
   blob: Blob;
+  exportId: string | null;
+  sha256: string | null;
 }
 
-export async function exportReport(caseRecord: CaseDetail, sections: string[], justification?: string, format: ReportFormat = "pdf"): Promise<ReportExportResult> {
-  const blob = await requestBlob(`/api/v1/reports/export?format=${format}`, {
+export async function exportReport(caseRecord: CaseDetail, template: ReportTemplate, sections: string[], justification?: string, format: ReportFormat = "pdf"): Promise<ReportExportResult> {
+  const { blob, headers } = await requestBlob(`/api/v1/reports/export?format=${format}`, {
     method: "POST",
-    body: JSON.stringify({ case_id: caseRecord.case_id, sections, justification }),
+    body: JSON.stringify({ case_id: caseRecord.case_id, template, sections, justification }),
   });
-  return { mode: format, blob };
+  return { mode: format, blob, exportId: headers.get("X-Report-Export-Id"), sha256: headers.get("X-Report-Sha256") };
+}
+
+export interface ReportExportRecord { export_id: string; exported_by: string; exported_at: string; template: string; format: string; sections: string[]; sha256: string; size_bytes: number; justification: string | null }
+export interface ReportVerification {
+  match: boolean; sha256: string; message?: string; signature_valid?: boolean; export_id?: string; case_id?: string; case_title?: string; fir_number?: string;
+  exported_by?: string; exported_at?: string; template?: string; format?: string;
+}
+export const reportTemplates = () => request<{ sections: string[]; templates: { key: string; label: string; sections: string[] }[] }>("/api/v1/reports/templates");
+export const reportExports = (caseId: string, justification?: string) =>
+  request<ReportExportRecord[]>(`/api/v1/reports/exports?case_id=${encodeURIComponent(caseId)}${justification ? `&justification=${encodeURIComponent(justification)}` : ""}`);
+export function verifyReport(file: File) {
+  const form = new FormData();
+  form.append("file", file);
+  return request<ReportVerification>("/api/v1/reports/verify", { method: "POST", body: form });
 }
 
 export function entityTypeGuess(value: string): EntityType {
@@ -534,3 +630,184 @@ export function entityTypeGuess(value: string): EntityType {
   if (/^[A-Z]{2}[- ]?\d{1,2}[- ]?[A-Z]{0,2}[- ]?\d{3,4}$/i.test(trimmed)) return "vehicle";
   return "person";
 }
+
+
+// ---- Suspect merge proposals and the supervisor queue
+export function proposeMerge(caseId: string, primary: string, duplicate: string, reason: string) {
+  return request<{ merge_id: string; status: MergeStatus }>(`/api/v1/cases/${encodeURIComponent(caseId)}/merge`, {
+    method: "POST", body: JSON.stringify({ primary_suspect_id: primary, duplicate_suspect_id: duplicate, reason }),
+  });
+}
+
+export function caseMergeProposals(caseId: string) {
+  return request<MergeRequestRecord[]>(`/api/v1/cases/${encodeURIComponent(caseId)}/merge`);
+}
+
+export function mergeQueue(status: MergeStatus | "all" = "pending_approval") {
+  return request<MergeRequestRecord[]>(`/api/v1/merge-requests?status=${status}`);
+}
+
+export function decideMerge(mergeId: string, action: "approve" | "reject" | "revert", note: string) {
+  return request<MergeRequestRecord>(`/api/v1/merge-requests/${encodeURIComponent(mergeId)}/${action}`, { method: "POST", body: JSON.stringify({ note }) });
+}
+
+
+// ---- Case management
+export type CaseChanges = { status?: CaseSummary["status"]; priority?: string; due_date?: string | null; assigned_to?: string | null; reason?: string };
+
+export function updateCase(caseId: string, changes: CaseChanges) {
+  return request<CaseSummary>(`/api/v1/cases/${encodeURIComponent(caseId)}`, { method: "PATCH", body: JSON.stringify(changes) });
+}
+
+export function bulkUpdateCases(caseIds: string[], changes: CaseChanges) {
+  return request<BulkResult>("/api/v1/cases/bulk", { method: "POST", body: JSON.stringify({ case_ids: caseIds, changes }) });
+}
+
+export function caseTimeline(caseId: string, justification?: string) {
+  const qs = justification ? `?justification=${encodeURIComponent(justification)}` : "";
+  return request<{ event_id: string; event_type: string; actor: string; detail: Record<string, unknown>; occurred_at: string }[]>(`/api/v1/cases/${encodeURIComponent(caseId)}/timeline${qs}`);
+}
+
+export function relatedCases(caseId: string) {
+  return request<RelatedCase[]>(`/api/v1/cases/${encodeURIComponent(caseId)}/related`);
+}
+
+export function listOfficers(caseId: string) {
+  return request<{ managed_externally: boolean; officers: Officer[] }>(`/api/v1/officers?case_id=${encodeURIComponent(caseId)}`);
+}
+
+
+// ---- Financial account holders
+export function accountHolders(accountId: string) {
+  return request<AccountHolder[]>(`/api/v1/accounts/${encodeURIComponent(accountId)}/holders`);
+}
+
+export function linkAccountHolder(accountId: string, suspectId: string, note?: string) {
+  return request<{ source: string }>("/api/v1/accounts/link", { method: "POST", body: JSON.stringify({ account_id: accountId, suspect_id: suspectId, note: note || null }) });
+}
+
+export function unlinkAccountHolder(accountId: string, suspectId: string) {
+  return request<{ unlinked: boolean }>("/api/v1/accounts/unlink", { method: "POST", body: JSON.stringify({ account_id: accountId, suspect_id: suspectId }) });
+}
+
+
+// ---- Passwords and user management
+export function changeOwnPassword(currentPassword: string, newPassword: string) {
+  return request<{ changed: boolean }>("/api/v1/auth/password", { method: "POST", body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }) });
+}
+
+export function changeRequiredPassword(changeToken: string, newPassword: string) {
+  return request<{ changed: boolean }>("/api/v1/auth/password/change-required", { method: "POST", body: JSON.stringify({ change_token: changeToken, new_password: newPassword }) });
+}
+
+export interface NewUser { employee_id: string; full_name: string; role: Role; jurisdiction: string; email?: string; phone?: string }
+
+export function listUsers(params: { q?: string; role?: string; active?: boolean } = {}) {
+  const q = new URLSearchParams();
+  if (params.q) q.set("q", params.q);
+  if (params.role) q.set("role", params.role);
+  if (params.active !== undefined) q.set("active", String(params.active));
+  return request<{ total: number; users: ManagedUser[] }>(`/api/v1/admin/users${q.size ? `?${q}` : ""}`);
+}
+
+export const createUser = (u: NewUser) => request<{ user: ManagedUser; temporary_password: string; unknown_jurisdiction: boolean }>("/api/v1/admin/users", { method: "POST", body: JSON.stringify(u) });
+export const updateUser = (id: string, changes: Partial<Omit<ManagedUser, "employee_id">>) => request<{ user: ManagedUser; sessions_ended: boolean }>(`/api/v1/admin/users/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(changes) });
+export const resetUserPassword = (id: string) => request<{ temporary_password: string }>(`/api/v1/admin/users/${encodeURIComponent(id)}/reset-password`, { method: "POST" });
+export const unlockUser = (id: string) => request<{ unlocked: boolean }>(`/api/v1/admin/users/${encodeURIComponent(id)}/unlock`, { method: "POST" });
+export const knownJurisdictions = () => request<string[]>("/api/v1/admin/jurisdictions");
+
+
+// ---- Saved searches and watchlists
+export const listSavedSearches = () => request<SavedSearch[]>("/api/v1/saved-searches");
+export const createSavedSearch = (name: string, query: string, notify: boolean) => request<SavedSearch>("/api/v1/saved-searches", { method: "POST", body: JSON.stringify({ name, query, notify }) });
+export const updateSavedSearch = (id: string, patch: { name?: string; notify?: boolean }) => request<SavedSearch>(`/api/v1/saved-searches/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) });
+export const deleteSavedSearch = (id: string) => request<{ deleted: boolean }>(`/api/v1/saved-searches/${encodeURIComponent(id)}`, { method: "DELETE" });
+export const runSavedSearch = (id: string) => request<SavedSearchRun>(`/api/v1/saved-searches/${encodeURIComponent(id)}/run`, { method: "POST" });
+
+export const listWatchlists = () => request<Watchlist[]>("/api/v1/watchlists");
+export const createWatchlist = (name: string, description?: string) => request<Watchlist>("/api/v1/watchlists", { method: "POST", body: JSON.stringify({ name, description: description || null }) });
+export const deleteWatchlist = (id: string) => request<{ deleted: boolean }>(`/api/v1/watchlists/${encodeURIComponent(id)}`, { method: "DELETE" });
+export const getWatchlist = (id: string) => request<{ watchlist_id: string; name: string; description: string | null; items: WatchlistItem[] }>(`/api/v1/watchlists/${encodeURIComponent(id)}`);
+export const addWatchlistItem = (id: string, entity_type: string, entity_value: string, note?: string) =>
+  request<{ added: number }>(`/api/v1/watchlists/${encodeURIComponent(id)}/items`, { method: "POST", body: JSON.stringify({ entity_type, entity_value, note: note || null }) });
+export const removeWatchlistItem = (id: string, itemId: string) => request<{ deleted: boolean }>(`/api/v1/watchlists/${encodeURIComponent(id)}/items/${encodeURIComponent(itemId)}`, { method: "DELETE" });
+export const addCaseToWatchlist = (id: string, caseId: string, justification?: string) =>
+  request<{ added: number; skipped: number }>(`/api/v1/watchlists/${encodeURIComponent(id)}/items/from-case/${encodeURIComponent(caseId)}${justification ? `?justification=${encodeURIComponent(justification)}` : ""}`, { method: "POST" });
+
+export function evidenceCustody(caseId: string, fileId: string, justification?: string) {
+  const q = new URLSearchParams({ case_id: caseId, file_id: fileId });
+  if (justification) q.set("justification", justification);
+  return request<EvidenceCustody>(`/api/v1/evidence/custody?${q}`);
+}
+
+// ---- Admin dashboards ----
+export interface AuditSearch { user?: string; role?: string; action?: string[]; resource?: string; q?: string; start?: string; end?: string }
+export interface AuditRow { audit_id: string; user: string; role: string; action: string; resource: string; justification: string | null; occurred_at: string; record_hash: string | null }
+export interface LoginActivity {
+  days: number; dormant_days: number;
+  daily: { day: string; successes: number; failures: number }[];
+  failing_accounts: { account: string; failed: number; lockouts: number; mfa_failed: number; last_attempt: string }[];
+  last_logins: { employee_id: string; full_name: string; role: string; jurisdiction: string; active: boolean; last_login_at: string | null }[];
+  dormant: { employee_id: string; full_name: string; role: string; jurisdiction: string; last_login_at: string | null }[];
+}
+export interface AccessReport {
+  days: number;
+  by_user: { user: string; role: string; out_of_jurisdiction: number; sensitive_denied: number; sensitive_views: number; exports: number }[];
+  recent_denials: { occurred_at: string; user: string; role: string; action: string; resource: string }[];
+  jurisdiction_matrix: { jurisdiction: string; role: string; active_users: number }[];
+  investigators_without_jurisdiction: number;
+}
+export interface NotificationHealth { counts: { channel: string; status: string; count: number }[]; recent_errors: { channel: string; error: string; count: number; latest: string }[] }
+export interface CaseAccessLog {
+  case_id: string; is_sensitive: boolean;
+  viewers: { user: string; role: string; events: number; denied: number; last_at: string }[];
+  events: { occurred_at: string; user: string; role: string; action: string; resource: string; justification: string | null }[];
+}
+
+function auditQuery(f: AuditSearch, extra: Record<string, string | number> = {}) {
+  const q = new URLSearchParams();
+  for (const k of ["user", "role", "resource", "q", "start", "end"] as const) if (f[k]) q.set(k, f[k] as string);
+  for (const a of f.action ?? []) q.append("action", a);
+  for (const [k, v] of Object.entries(extra)) q.set(k, String(v));
+  return q.toString();
+}
+export const searchAudit = (f: AuditSearch, limit: number, offset: number) =>
+  request<{ total: number; items: AuditRow[] }>(`/api/v1/admin/audit/search?${auditQuery(f, { limit, offset })}`);
+export const exportAuditCsv = async (f: AuditSearch) => (await requestBlob(`/api/v1/admin/audit/export?${auditQuery(f)}`)).blob;
+export const auditActions = () => request<{ action: string; count: number }[]>("/api/v1/admin/audit/actions");
+export const loginActivity = (days = 7) => request<LoginActivity>(`/api/v1/admin/login-activity?days=${days}`);
+export const accessReport = (days = 30) => request<AccessReport>(`/api/v1/admin/access-report?days=${days}`);
+export const notificationHealth = () => request<NotificationHealth>("/api/v1/admin/notification-health");
+export const caseAccessLog = (caseId: string) => request<CaseAccessLog>(`/api/v1/cases/${encodeURIComponent(caseId)}/access-log`);
+
+// ---- Hotspots at exact places ----
+export interface HotspotPlace {
+  lat: number; lon: number; name: string | null; count: number; tier: "high" | "medium" | "low";
+  types: { type: string; count: number }[]; jurisdictions: string[]; precision: "point" | "station" | "district"; precision_note: string; latest: string | null;
+}
+export interface HotspotPoints { properties: { category: string; places: number; firs: number; explanation?: string; jurisdiction_filter?: string | null }; places: HotspotPlace[] }
+export const hotspotPoints = (category = "WOMEN_SAFETY") => request<HotspotPoints>(`/api/v1/analytics/hotspot-points?category=${encodeURIComponent(category)}`);
+export const hotspotCategories = () => request<{ category: string; count: number }[]>("/api/v1/analytics/hotspot-categories");
+
+// ---- Deadlines, diary, my day ----
+export interface Deadline { deadline_id: string; case_id: string; kind: string; title: string; due_on: string; status: "pending" | "done" | "cancelled"; note: string | null; created_by: string; closed_by: string | null; closed_at: string | null; days_left: number; state: "overdue" | "today" | "soon" | "later" }
+export interface DeadlineList { deadlines: Deadline[]; presets: Record<string, { days: number; due_on: string }[]>; preset_note: string }
+export interface DiaryEntry { entry_id: string; entry_date: string; content: string; author: string; created_at: string }
+export interface MyDay {
+  date: string; scope: "assigned" | "all_visible"; open_cases: number;
+  deadlines: (Deadline & { case_title: string; fir_number: string })[];
+  overdue_cases: { case_id: string; title: string; fir_number: string; due_date: string; days_overdue: number; priority: string }[];
+  changed_by_others: { case_id: string; title: string; events: number; by: string[]; latest: string }[];
+  unread_alerts: number; merges_waiting: { merge_id: string; primary: string; duplicate: string }[];
+  unassigned?: { case_id: string; title: string; fir_number: string; priority: string }[];
+}
+const jq = (j?: string) => (j ? `?justification=${encodeURIComponent(j)}` : "");
+export const listDeadlines = (caseId: string, j?: string) => request<DeadlineList>(`/api/v1/cases/${encodeURIComponent(caseId)}/deadlines${jq(j)}`);
+export const addDeadline = (caseId: string, body: { kind: string; title: string; due_on: string; note?: string }, j?: string) =>
+  request<Deadline>(`/api/v1/cases/${encodeURIComponent(caseId)}/deadlines${jq(j)}`, { method: "POST", body: JSON.stringify(body) });
+export const updateDeadline = (caseId: string, id: string, body: { status?: string; due_on?: string; reason?: string }, j?: string) =>
+  request<Deadline>(`/api/v1/cases/${encodeURIComponent(caseId)}/deadlines/${encodeURIComponent(id)}${jq(j)}`, { method: "PATCH", body: JSON.stringify(body) });
+export const listDiary = (caseId: string, j?: string) => request<DiaryEntry[]>(`/api/v1/cases/${encodeURIComponent(caseId)}/diary${jq(j)}`);
+export const addDiaryEntry = (caseId: string, body: { entry_date: string; content: string }, j?: string) =>
+  request<DiaryEntry>(`/api/v1/cases/${encodeURIComponent(caseId)}/diary${jq(j)}`, { method: "POST", body: JSON.stringify(body) });
+export const myDay = () => request<MyDay>("/api/v1/me/today");

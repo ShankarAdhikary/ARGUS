@@ -56,6 +56,8 @@ import fingerprint
 from scoping import SUSPECT_IN_SCOPE, node_in_scope, path_in_scope
 import geo_risk
 import voice
+from admin_reports_api import router as admin_reports_router
+from case_planning_api import router as planning_router
 from evidence_api import router as evidence_router, _authorize_case
 from indic_text import canonical_name, extract_legal_sections, name_aliases
 from text_extraction import extract_candidates
@@ -66,6 +68,15 @@ from platform_api import router as platform_router, check_and_fire_alerts, log_a
 from legal_api import router as legal_router
 from wsrs_api import router as wsrs_router
 from geo_api import router as geo_router
+from merge_api import router as merge_router
+from case_lifecycle_api import router as lifecycle_router
+from accounts_api import router as accounts_router
+from user_admin_api import router as user_admin_router
+from alerts_api import router as alerts_router
+from saved_api import router as saved_router
+from reports_api import router as reports_router
+import rules_engine
+import search_core
 from legal_graph import ensure_schema
 from auth_security import get_current_user, require_role
 from platform_api import enforce_case_access
@@ -87,7 +98,16 @@ app.include_router(platform_router)
 app.include_router(legal_router)
 app.include_router(wsrs_router)
 app.include_router(geo_router)
+app.include_router(merge_router)
+app.include_router(lifecycle_router)
+app.include_router(accounts_router)
+app.include_router(user_admin_router)
+app.include_router(alerts_router)
+app.include_router(saved_router)
+app.include_router(reports_router)
 app.include_router(evidence_router)
+app.include_router(admin_reports_router)
+app.include_router(planning_router)
 
 
 @app.on_event("startup")
@@ -108,12 +128,22 @@ async def _startup() -> None:
         voiceprint_api.assert_ready_for_production(voiceprint_index, config._DEV_MODE)
     # Production only: refuse to serve while any account still has a published demo password (raises -> the API exits).
     await asyncio.to_thread(assert_no_demo_credentials)
+    # Alert rules, reminders and email/SMS delivery run in the background (one evaluator at a time across workers: advisory lock).
+    if os.getenv("DISABLE_BACKGROUND_JOBS", "false").lower() != "true":
+        app.state.notify_task = asyncio.create_task(rules_engine.run_forever())
+
+
+@app.on_event("shutdown")
+async def _shutdown() -> None:
+    task = getattr(app.state, "notify_task", None)
+    if task:
+        task.cancel()
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
     allow_credentials=False,
-    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
 )
 
@@ -133,7 +163,39 @@ async def _security_middleware(request: Request, call_next):
 os.makedirs("uploads", exist_ok=True)
 # NOTE: uploads are intentionally NOT mounted as static files; suspect photos are
 # biometric data and are only served through the authenticated endpoint below.
-_IMAGE_NAME_RE = re.compile(r"^[0-9a-fA-F-]{36}\.[A-Za-z0-9]{1,5}$")
+_IMAGE_NAME_RE = re.compile(r"[0-9a-fA-F-]{36}\.[A-Za-z0-9]{1,5}")
+_UPLOADS_DIR = Path("uploads")
+
+
+def _resolve_upload_image(filename: str) -> Path | None:
+    """The file under uploads/ for `filename`, or None. fullmatch (not match + $, which tolerates a trailing newline) plus a
+    containment check after resolving, so a symlink placed in uploads/ cannot lead outside it."""
+    if not _IMAGE_NAME_RE.fullmatch(filename):
+        return None
+    root = _UPLOADS_DIR.resolve()
+    path = (root / filename).resolve()
+    if path.parent != root or not path.is_file():
+        return None
+    return path
+
+
+def _image_in_scope(filename: str, scope: str | None) -> bool:
+    """Whether a jurisdiction-scoped officer may see this photo: some FIR record in THEIR jurisdiction must point at it.
+
+    The FIR record stores the photo URL and the enrolling officer's jurisdiction. Fails closed: a photo no record points at, or
+    any Elasticsearch error, is refused for scoped officers. `filename` has already passed _IMAGE_NAME_RE (hex, '-', '.',
+    alphanumerics), so it cannot contain a wildcard character. Unscoped roles (scope None) skip the check."""
+    if scope is None:
+        return True
+    try:
+        hits = es_client.search(
+            index="argus-firs", size=1, _source=False,
+            query=_scoped({"wildcard": {"Image.keyword": {"value": f"*/biometric/image/{filename}"}}}, scope),
+        )["hits"]["hits"]
+        return bool(hits)
+    except Exception:
+        logging.getLogger("argus").warning("photo scope lookup failed; refusing for a scoped officer", exc_info=True)
+        return False
 
 
 @app.get("/api/v1/biometric/image/{filename}")
@@ -141,10 +203,9 @@ async def get_biometric_image(
     filename: str,
     current_user: dict = Depends(require_role("admin", "investigator", "supervisor", "analyst")),
 ):
-    if not _IMAGE_NAME_RE.match(filename):
-        raise HTTPException(status_code=404, detail="Image not found.")
-    path = Path("uploads") / filename
-    if not path.is_file():
+    path = _resolve_upload_image(filename)
+    # Missing, malformed and out-of-jurisdiction photos all answer the same, so a UUID cannot be used to probe other districts.
+    if path is None or not await asyncio.to_thread(_image_in_scope, filename, search_scope(current_user)):
         raise HTTPException(status_code=404, detail="Image not found.")
     log_action(current_user, action="view_biometric_image", resource=f"image:{filename}")
     return FileResponse(path)
@@ -255,7 +316,11 @@ async def health_check():
         checks["neo4j"] = True
     except Exception:
         checks["neo4j"] = False
-    return {"status": "healthy" if all(checks.values()) else "degraded", "dependencies": checks}
+    healthy = all(checks.values())
+    return JSONResponse(
+        status_code=200 if healthy else 503,
+        content={"status": "healthy" if healthy else "degraded", "dependencies": checks},
+    )
 
 
 @app.post("/api/v1/ingest")
@@ -496,22 +561,14 @@ async def ingest_text(
     except Exception as exc:
         raise HTTPException(status_code=500, detail=_safe_detail(exc)) from exc
 
-def _scoped(query: dict, scope: str | None) -> dict:
-    """Restrict an Elasticsearch query to one jurisdiction (None = no restriction)."""
-    if scope is None:
-        return query
-    return {"bool": {"must": [query], "filter": [{"term": {"jurisdiction.keyword": scope}}]}}
+_scoped = search_core.scoped        # kept under its old name: other endpoints use it
 
 
 @app.get("/api/v1/search/firs")
 async def search_firs(q: str, current_user: dict = Depends(get_current_user)):
     try:
         scope = search_scope(current_user)
-        text_query = {"multi_match": {"query": q, "fields": ["station", "complainant", "accused", "accused_aliases", "description"]}}
-        canonical_q = canonical_name(q)
-        if canonical_q:
-            # "रमेश", "Ramesh" and "RAMESH" all hit the same canonical key.
-            text_query = {"bool": {"should": [text_query, {"match": {"accused_canonical": {"query": canonical_q, "operator": "and"}}}], "minimum_should_match": 1}}
+        text_query = search_core.firs_text_query(q)
         response = es_client.search(index="argus-firs", query=_scoped(text_query, scope))
         hits = [hit["_source"] for hit in response["hits"]["hits"]]
         log_action(current_user, action="search_firs", resource=f"search:{q[:80]}",
@@ -731,16 +788,16 @@ async def get_financial_network(
         ORDER BY t.timestamp DESC
         LIMIT 50
         """
-        # Look for suspects whose name appears in FIRs alongside this account
+        # The suspect(s) recorded as holding this account (HOLDS_ACCOUNT), limited to those in the caller's jurisdiction.
         suspect_query = f"""
-        MATCH (s:Suspect)-[:LINKED_TO_FIR]->(f:FIR)
-        WHERE (f.id CONTAINS $account_id OR s.id CONTAINS $account_id) AND ($scope IS NULL OR {SUSPECT_IN_SCOPE})
+        MATCH (s:Suspect)-[:HOLDS_ACCOUNT]->(:FinancialAccount {{id: $account_id}})
+        WHERE $scope IS NULL OR {SUSPECT_IN_SCOPE}
         RETURN collect(DISTINCT s.id) AS suspects
         """
         with neo4j_driver.session() as session:
             suspects_row = session.run(suspect_query, account_id=account_id, scope=scope).single()
             suspects = suspects_row["suspects"] if suspects_row else []
-            # Accounts have no FIR link of their own: a scoped officer sees one only through in-scope suspects.
+            # Accounts have no FIR link of their own: a scoped officer sees one only through an in-scope holder.
             visible = scope is None or bool(suspects)
             result = session.run(query, account_id=account_id) if visible else []
             transactions = [

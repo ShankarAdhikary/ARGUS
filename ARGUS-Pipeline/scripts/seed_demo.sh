@@ -9,7 +9,7 @@
 #
 # Requires the Docker Compose stack to be running:
 #   docker compose up -d
-# Wait ~30 s for Elasticsearch to be healthy before running this script.
+# The commands run inside the API container, so a host Python installation is not required.
 
 set -euo pipefail
 
@@ -19,11 +19,13 @@ PIPELINE_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "${PIPELINE_DIR}"
 
 echo "=== ARGUS Demo Seed ==="
-echo "[1/2] Generating synthetic trafficking-network dataset..."
-python generate_demo_dataset.py --firs 120
+echo "[1/3] Generating synthetic trafficking-network dataset..."
+docker compose exec -T api python generate_demo_dataset.py --firs 120
 
-echo "[2/2] Loading dataset directly into Neo4j + Elasticsearch..."
-python load_demo.py
+echo "[2/3] Loading dataset directly into Neo4j + Elasticsearch..."
+docker compose exec -T api python load_demo.py
+echo "[3/3] Seeding demo cases, notes and watch rules..."
+docker compose exec -T api python seed_demo_cases.py
 
 echo ""
 echo "=== Done ==="

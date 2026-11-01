@@ -1,4 +1,4 @@
-import { FormEvent, ReactNode, useMemo, useState } from "react";
+import { FormEvent, ReactNode, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import {
@@ -16,10 +16,14 @@ import { formatCount, relativeTime } from "../lib/format";
 import { clearRecentSearches, getRecentSearches, rememberSearch } from "../lib/recent";
 import { useAsync } from "../lib/useAsync";
 import { usePageTitle } from "../lib/usePageTitle";
+import DashboardFilters from "../components/DashboardFilters";
+import { activeFilterCount, filterAlerts, filterCases, filterPatterns, loadFilters, saveFilters } from "../lib/dashboardFilters";
 import WsrsBadge from "../components/WsrsBadge";
 import ConfidencePill from "../components/ConfidencePill";
 import WomenSafetyBadge from "../components/WomenSafetyBadge";
 import type { AlertRecord } from "../types";
+import MyDay from "../components/MyDay";
+import { useT } from "../i18n";
 
 function greeting(): string {
   const h = new Date().getHours();
@@ -43,7 +47,8 @@ function groupAlerts(alerts: AlertRecord[]) {
 
 export default function Dashboard() {
   const { user } = useAuth();
-  usePageTitle("Dashboard");
+  const t = useT();
+  usePageTitle(t("nav.dashboard"));
   const navigate = useNavigate();
   const cases = useAsync(listCases);
   const alerts = useAsync(listAlerts);
@@ -72,14 +77,19 @@ export default function Dashboard() {
     go(query);
   }
 
-  const openCases = (cases.data ?? []).filter((c) => c.status !== "closed");
-  const sensitiveCases = (cases.data ?? []).filter((c) => c.is_sensitive);
-  const unread = (alerts.data ?? []).filter((a) => !a.read_status);
-  const strongPatterns = useMemo(
-    () => (patterns.data ?? []).filter((p) => p.status === "new" && p.confidence >= 0.75).sort((a, b) => b.confidence - a.confidence),
-    [patterns.data]
-  );
-  const alertGroups = useMemo(() => groupAlerts(alerts.data ?? []), [alerts.data]);
+  const [filters, setFilters] = useState(loadFilters);
+  useEffect(() => saveFilters(filters), [filters]);
+  const filtering = activeFilterCount(filters) > 0;
+  const patternTypes = useMemo(() => [...new Set((patterns.data ?? []).map((p) => p.pattern_type))].sort(), [patterns.data]);
+
+  const openCases = useMemo(() => filterCases(cases.data ?? [], filters), [cases.data, filters]);
+  const sensitiveCases = openCases.filter((c) => c.is_sensitive);
+  const myCases = (cases.data ?? []).filter((c) => c.status !== "closed" && c.assigned_to_id === user?.user_id);
+  const overdueCases = (cases.data ?? []).filter((c) => c.overdue);
+  const filteredAlerts = useMemo(() => filterAlerts(alerts.data ?? [], filters), [alerts.data, filters]);
+  const unread = filteredAlerts.filter((a) => !a.read_status);
+  const strongPatterns = useMemo(() => filterPatterns(patterns.data ?? [], filters), [patterns.data, filters]);
+  const alertGroups = useMemo(() => groupAlerts(filteredAlerts), [filteredAlerts]);
   const topInfluencers = (influencers.data ?? []).slice(0, 6);
   const firstName = user?.full_name.split(" ")[0] ?? "";
   const nothingYet = !cases.loading && !cases.error && (cases.data ?? []).length === 0;
@@ -115,23 +125,29 @@ export default function Dashboard() {
 
       {/* ── Overview: every tile is a shortcut ── */}
       <div className="stat-row" role="list" aria-label="Overview">
-        <StatTile to="/cases" label="Open cases" value={cases.loading ? null : openCases.length} hint="View all cases" />
-        <StatTile to="/alerts" label="Unread alerts" value={alerts.loading ? null : unread.length} hint={unread.length ? "Review now" : "All caught up"} tone={unread.length ? "warn" : undefined} />
-        <StatTile to="/patterns" label="Strong patterns" value={patterns.loading ? null : strongPatterns.length} hint="Confidence 75% or more" tone={strongPatterns.length ? "alert" : undefined} />
-        <StatTile to="/cases" label="Sensitive cases" value={cases.loading ? null : sensitiveCases.length} hint="Access is justified & logged" />
+        <StatTile to="/cases" label={t("dashboard.open_cases")} value={cases.loading ? null : openCases.length} hint="View all cases" />
+        <StatTile to="/alerts" label={t("dashboard.unread_alerts")} value={alerts.loading ? null : unread.length} hint={unread.length ? "Review now" : "All caught up"} tone={unread.length ? "warn" : undefined} />
+        <StatTile to="/patterns" label={t("dashboard.strong_patterns")} value={patterns.loading ? null : strongPatterns.length} hint="Confidence 75% or more" tone={strongPatterns.length ? "alert" : undefined} />
+        <StatTile to="/cases?view=mine" label={t("lifecycle.mine_tile")} value={cases.loading ? null : myCases.length} hint={t("lifecycle.tile_hint_mine")} />
+        <StatTile to="/cases?view=overdue" label={t("lifecycle.overdue_tile")} value={cases.loading ? null : overdueCases.length} hint={t("lifecycle.tile_hint_overdue")} tone={overdueCases.length ? "alert" : undefined} />
+        <StatTile to="/cases" label={t("dashboard.sensitive_cases")} value={cases.loading ? null : sensitiveCases.length} hint="Access is justified & logged" />
       </div>
+
+      <MyDay />
+
+      <DashboardFilters filters={filters} onChange={setFilters} patternTypes={patternTypes} />
 
       {/* ── Search ── */}
       <section className="card" style={{ marginBottom: 18 }} aria-labelledby="search-h">
         <h2 id="search-h" className="card-heading">Find a person, phone, vehicle or FIR</h2>
         <form onSubmit={submitSearch} className="quick-search-bar" role="search">
           <input
-            aria-label="Search"
-            placeholder="e.g. a name, 9999988888, MH12AB1234 or FIR-2026-0018"
+            aria-label={t("common.search")}
+            placeholder={t("search.placeholder")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
-          <button disabled={!query.trim()}>Search</button>
+          <button disabled={!query.trim()}>{t("common.search")}</button>
         </form>
         <div className="suggest-row">
           {recent.length > 0 && (
@@ -182,7 +198,7 @@ export default function Dashboard() {
                   </div>
                 </Link>
               ))}
-              {!cases.loading && !openCases.length && !cases.error && <p className="hint">No open cases. <Link to="/cases?new=1">Create one →</Link></p>}
+              {!cases.loading && !openCases.length && !cases.error && <p className="hint">{filtering && (cases.data ?? []).length ? t("dashboard.no_match") : <>No open cases. <Link to="/cases?new=1">Create one →</Link></>}</p>}
               {openCases.length > 6 && <Link to="/cases" className="more-link">+ {openCases.length - 6} more cases</Link>}
             </div>
           </Panel>
@@ -199,7 +215,7 @@ export default function Dashboard() {
                   <ConfidencePill confidence={p.confidence} />
                 </Link>
               ))}
-              {!patterns.loading && !patterns.error && !strongPatterns.length && <p className="hint">No new high-confidence patterns.</p>}
+              {!patterns.loading && !patterns.error && !strongPatterns.length && <p className="hint">{filtering ? t("dashboard.no_match") : "No new high-confidence patterns."}</p>}
             </div>
             <p className="lead-note">AI-derived leads — verify before use.</p>
           </Panel>
@@ -208,16 +224,16 @@ export default function Dashboard() {
         <aside className="dash-col">
           {/* Alerts */}
           <Panel
-            title="Recent alerts"
+            title={t("dashboard.recent_alerts")}
             action={unread.length > 0
-              ? <button type="button" className="link-btn" onClick={() => void readAll()}>Mark all read</button>
+              ? <button type="button" className="link-btn" onClick={() => void readAll()}>{t("dashboard.mark_all_read")}</button>
               : <Link to="/alerts" className="btn-link">All →</Link>}
             state={alerts}
             skeletonRows={3}
           >
             <div className="alert-list">
               {alertGroups.slice(0, 5).map(({ latest, count, unread: u }) => (
-                <Link key={latest.alert_id} to={`/search?q=${encodeURIComponent(latest.entity_value)}`} className={`alert-row ${u ? "alert-unread" : ""}`}>
+                <Link key={latest.alert_id} to={latest.link ?? `/search?q=${encodeURIComponent(latest.entity_value)}`} className={`alert-row ${u ? "alert-unread" : ""}`}>
                   <span className={`dot ${u ? "warn" : ""}`} style={{ marginTop: 6, flexShrink: 0 }} aria-hidden="true" />
                   <div className="alert-row-body">
                     <p className="alert-row-msg">{latest.message}</p>
@@ -225,14 +241,14 @@ export default function Dashboard() {
                   </div>
                 </Link>
               ))}
-              {!alerts.loading && !alerts.error && !alertGroups.length && <p className="hint">No alerts yet. <Link to="/alerts">Watch an entity →</Link></p>}
+              {!alerts.loading && !alerts.error && !alertGroups.length && <p className="hint">{filtering && (alerts.data ?? []).length ? t("dashboard.no_match") : <>No alerts yet. <Link to="/alerts">Watch an entity →</Link></>}</p>}
             </div>
             {alertGroups.length > 5 && <Link to="/alerts" className="more-link">+ {alertGroups.length - 5} more</Link>}
           </Panel>
 
           {/* Highest-WSRS suspects (supervisor and admin only) */}
           {showSystem && (
-            <Panel title="High-Risk WS Suspects" state={highRisk} skeletonRows={3}>
+            <Panel title={t("nav.wsrs_leaderboard")} state={highRisk} skeletonRows={3}>
               {highRisk.data && (
                 <div className="pattern-mini-list">
                   {highRisk.data.suspects.map((s) => (
@@ -274,12 +290,12 @@ export default function Dashboard() {
 
           {/* Quick actions */}
           <section className="card">
-            <h2 className="card-heading">Quick actions</h2>
+            <h2 className="card-heading">{t("dashboard.quick_actions")}</h2>
             <div className="quick-action-grid">
-              <QuickAction to="/network" label="Network Explorer" iconPath="M8 4c1 0 2 1 2 2s-1 2-2 2-2-1-2-2 1-2 2-2zM3 12c0 0 1-3 5-3s5 3 5 3" />
-              <QuickAction to="/patterns" label="Detected Patterns" iconPath="M2 12l3-4 3 2 3-5 3 2" />
-              <QuickAction to="/hunt" label="Biometric Hunt" iconPath="M8 6a3 3 0 100-6 3 3 0 000 6zM2 14c0-3 2.7-6 6-6s6 3 6 6" />
-              {canIngest && <QuickAction to="/ingestion" label="Ingest Data" iconPath="M8 1v9M5 7l3 3 3-3M3 13h10" />}
+              <QuickAction to="/network" label={t("nav.network")} iconPath="M8 4c1 0 2 1 2 2s-1 2-2 2-2-1-2-2 1-2 2-2zM3 12c0 0 1-3 5-3s5 3 5 3" />
+              <QuickAction to="/patterns" label={t("nav.patterns")} iconPath="M2 12l3-4 3 2 3-5 3 2" />
+              <QuickAction to="/hunt" label={t("nav.hunt")} iconPath="M8 6a3 3 0 100-6 3 3 0 000 6zM2 14c0-3 2.7-6 6-6s6 3 6 6" />
+              {canIngest && <QuickAction to="/ingestion" label={t("nav.ingestion")} iconPath="M8 1v9M5 7l3 3 3-3M3 13h10" />}
             </div>
           </section>
 

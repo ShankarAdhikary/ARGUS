@@ -8,6 +8,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 
+import case_events
 import evidence
 import platform_api
 from auth_security import get_current_user
@@ -109,6 +110,9 @@ async def verify_file(file_id: str, justification: Optional[str] = Query(default
     intact = computed == entry["file_sha256"] and chain["valid"]
     platform_api.log_action(current_user, action="verify_evidence", resource=f"file:{file_id[:150]}",
                             extra={"intact": intact, "file_matches": computed == entry["file_sha256"], "chain_valid": chain["valid"]})
+    if entry["case_id"]:
+        case_events.record(str(entry["case_id"]), "evidence_verified", current_user,
+                           {"file_id": file_id, "file_name": entry.get("file_name"), "intact": intact, "file_matches": computed == entry["file_sha256"], "chain_valid": chain["valid"]})
     return {
         "intact": intact,
         "file_id": file_id,
@@ -119,3 +123,57 @@ async def verify_file(file_id: str, justification: Optional[str] = Query(default
         "ledger_id": str(entry["ledger_id"]),
         "chain_valid": chain["valid"],
     }
+
+
+def build_custody(entry: dict, chain_rows: list[dict], verifications: list[dict], exports: list[dict]) -> dict:
+    """The custody record of one file, oldest event first. Pure: the endpoint supplies the rows.
+
+    `chain_rows` is the whole ledger (oldest first, already marked by evidence.check_chain); it gives this entry's neighbours so the screen can
+    show how it is linked into the chain."""
+    idx = next((i for i, r in enumerate(chain_rows) if str(r["ledger_id"]) == str(entry["ledger_id"])), None)
+    prev_row = chain_rows[idx - 1] if idx else None
+    next_row = chain_rows[idx + 1] if idx is not None and idx + 1 < len(chain_rows) else None
+    events = [{"kind": "uploaded", "at": entry["uploaded_at"].isoformat(), "by": entry["uploaded_by"], "detail": {"sha256": entry["file_sha256"], "size_bytes": entry.get("size_bytes"), "content_type": entry.get("content_type")}}]
+    for v in verifications:
+        events.append({"kind": "verified", "at": v["occurred_at"].isoformat(), "by": v["actor"], "detail": {"intact": bool(v["detail"].get("intact")), "file_matches": v["detail"].get("file_matches"), "chain_valid": v["detail"].get("chain_valid")}})
+    for e in exports:
+        if e["exported_at"] >= entry["uploaded_at"]:
+            events.append({"kind": "included_in_report", "at": e["exported_at"].isoformat(), "by": e["exported_by"], "detail": {"export_id": str(e["export_id"]), "template": e["template"], "format": e["format"]}})
+    events.sort(key=lambda e: e["at"])
+    return {
+        "entry": _public({**entry, "row_ok": entry.get("row_ok")}),
+        "position": {"seq": entry.get("seq"), "previous_file": (prev_row or {}).get("file_name") or (prev_row or {}).get("file_id"), "previous_row_ok": (prev_row or {}).get("row_ok") if prev_row else None,
+                     "next_file": (next_row or {}).get("file_name") or (next_row or {}).get("file_id"), "link_to_previous_ok": (entry.get("prev_hash") or None) == ((prev_row or {}).get("row_hash") or None)},
+        "events": events,
+        "last_verified": next((e for e in reversed(events) if e["kind"] == "verified"), None),
+    }
+
+
+@router.get("/custody")
+async def custody(case_id: str, file_id: str, justification: Optional[str] = Query(default=None), current_user: dict = Depends(get_current_user)):
+    """Who handled this evidence file and when: the upload, how it is linked into the hash chain, every verification and every report that included it."""
+    try:
+        await run_in_threadpool(_authorize_case, case_id, justification, current_user)
+
+        def load():
+            chain = evidence.load_chain()
+            evidence.check_chain(chain)
+            mine = [r for r in chain if r["case_id"] and str(r["case_id"]) == case_id and r["file_id"] == file_id]
+            if not mine:
+                return None
+            with get_cursor() as cur:
+                cur.execute("SELECT actor, detail, occurred_at FROM case_events WHERE case_id = %s AND event_type = 'evidence_verified' AND detail->>'file_id' = %s ORDER BY occurred_at", (case_id, file_id))
+                verifications = cur.fetchall()
+                cur.execute("SELECT export_id, exported_by, exported_at, template, format FROM report_exports WHERE case_id = %s AND sections ? 'Evidence' ORDER BY exported_at", (case_id,))
+                exports = cur.fetchall()
+            return build_custody(mine[-1], chain, verifications, exports)
+
+        result = await run_in_threadpool(load)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise _fail(exc) from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail="No ledger entry for that file in this case.")
+    platform_api.log_action(current_user, action="view_custody", resource=f"file:{file_id[:150]}", justification=justification)
+    return result

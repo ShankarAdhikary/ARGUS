@@ -53,6 +53,40 @@ def seed_violations(config: dict) -> list[str]:
     return out
 
 
+def _env_value(name: str) -> str:
+    value = os.getenv(name)
+    if value is not None:
+        return value.strip()
+    env_file = Path(".env")
+    if env_file.exists():
+        for line in env_file.read_text().splitlines():
+            if line.startswith(f"{name}="):
+                return line.split("=", 1)[1].strip().strip('"').strip("'")
+    return ""
+
+
+def production_violations(config: dict) -> list[str]:
+    """Return production settings that are unsafe or incomplete before startup."""
+    problems = []
+    roles = {role.strip() for role in _env_value("MFA_REQUIRED_ROLES").split(",") if role.strip()}
+    required_roles = {"admin", "supervisor", "analyst", "investigator"}
+    if not _env_value("KEYCLOAK_URL") and roles != required_roles:
+        problems.append("MFA_REQUIRED_ROLES must include admin, supervisor, analyst and investigator")
+
+    public_url = _env_value("PUBLIC_API_BASE_URL")
+    if not public_url.startswith("https://") or "localhost" in public_url:
+        problems.append("PUBLIC_API_BASE_URL must be a non-local https:// URL")
+
+    tls_dir = _env_value("TLS_CERT_DIR")
+    if not tls_dir:
+        problems.append("TLS_CERT_DIR must point to a directory containing the production certificate and key")
+    else:
+        path = Path(tls_dir)
+        if not (path / "tls.crt").is_file() or not (path / "tls.key").is_file():
+            problems.append(f"TLS_CERT_DIR must contain readable tls.crt and tls.key: {path}")
+    return problems
+
+
 def env_name() -> str:
     value = os.getenv("ARGUS_ENV")
     if value is None:
@@ -72,8 +106,11 @@ def main() -> int:
     env = env_name()
     found = violations(config)
     seeds = seed_violations(config)
-    if env == "production" and (found or seeds):
+    production = production_violations(config) if env == "production" else []
+    if env == "production" and (found or seeds or production):
         print("Refusing to start: ARGUS_ENV=production is unsafe:", *found, *seeds, sep="\n  - ", file=sys.stderr)
+        if production:
+            print(*production, sep="\n  - ", file=sys.stderr)
         if found:
             print("Remove docker-compose.debug.yml from the compose command.", file=sys.stderr)
         if seeds:

@@ -5,7 +5,13 @@ import GeographicRisk from "./pages/GeographicRisk";
 import { AuthProvider, ProtectedRoute, useAuth } from "./lib/auth";
 import Home from "./pages/Home";
 import Login from "./pages/Login";
+import AuthCallback from "./pages/AuthCallback";
+import DemoWalkthrough from "./components/DemoWalkthrough";
+import DemoScenario from "./components/DemoScenario";
+import DemoReadiness from "./components/DemoReadiness";
 
+const Saved = lazy(() => import("./pages/Saved"));
+const MergeQueue = lazy(() => import("./pages/MergeQueue"));
 const FingerprintHunt = lazy(() => import("./pages/FingerprintHunt"));
 const VoiceprintHunt = lazy(() => import("./pages/VoiceprintHunt"));
 const WsrsLeaderboard = lazy(() => import("./pages/WsrsLeaderboard"));
@@ -37,6 +43,7 @@ function AppShell() {
       <Routes>
         <Route path="/" element={<Home />} />
         <Route path="/login" element={<Login />} />
+        <Route path="/auth/callback" element={<AuthCallback />} />
         <Route path="*" element={<RedirectToLogin />} />
       </Routes>
     );
@@ -45,6 +52,16 @@ function AppShell() {
     <div className="app-shell">
       <Nav />
       <div className="main-area">
+        {import.meta.env.VITE_DEMO_MODE === "true" && (
+          <>
+            <div className="demo-banner" role="status">
+              <strong>Hackathon demo</strong>
+              <span>All records shown here are synthetic. ARGUS surfaces investigative leads; officers verify every result against source records.</span>
+            </div>
+            <DemoScenario />
+            <DemoReadiness />
+          </>
+        )}
         <Suspense fallback={<main><p className="hint" style={{ marginTop: 60, textAlign: "center" }}>Loading…</p></main>}>
           <Routes>
             <Route path="/login" element={<Navigate to="/" replace />} />
@@ -61,6 +78,8 @@ function AppShell() {
             <Route path="/alerts" element={<ProtectedRoute><Alerts /></ProtectedRoute>} />
             <Route path="/analytics/wsrs" element={<ProtectedRoute roles={["supervisor", "admin"]}><WsrsLeaderboard /></ProtectedRoute>} />
             <Route path="/biometric/voiceprint" element={<ProtectedRoute><VoiceprintHunt /></ProtectedRoute>} />
+            <Route path="/saved" element={<ProtectedRoute><Saved /></ProtectedRoute>} />
+            <Route path="/merges" element={<ProtectedRoute roles={["supervisor", "admin"]}><MergeQueue /></ProtectedRoute>} />
             <Route path="/resolve" element={<ProtectedRoute><EntityResolution /></ProtectedRoute>} />
             <Route path="/biometric/fingerprint" element={<ProtectedRoute><FingerprintHunt /></ProtectedRoute>} />
             <Route path="/hunt" element={<ProtectedRoute><Hunt /></ProtectedRoute>} />
@@ -71,6 +90,7 @@ function AppShell() {
           </Routes>
         </Suspense>
       </div>
+      <DemoWalkthrough />
     </div>
   );
 }

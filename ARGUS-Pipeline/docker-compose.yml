@@ -12,12 +12,16 @@ services:
     restart: unless-stopped
     environment:
       ARGUS_ENV: ${ARGUS_ENV:-development}
+      # The browser talks to Keycloak directly for the token exchange, so its origin must be allowed in the CSP (connect-src).
+      KEYCLOAK_URL: ${KEYCLOAK_URL:-}
+      KEYCLOAK_ISSUER: ${KEYCLOAK_ISSUER:-}
     ports:
       - "${HTTP_PORT:-80}:80"
       - "${HTTPS_PORT:-443}:443"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./nginx/10-dev-cert.sh:/docker-entrypoint.d/10-dev-cert.sh:ro
+      - ./nginx/20-csp.sh:/docker-entrypoint.d/20-csp.sh:ro
       # Development: a self-signed pair is generated here on first start. Production: point TLS_CERT_DIR at the real
       # tls.crt / tls.key (the entrypoint refuses to generate a certificate when ARGUS_ENV=production).
       - ${TLS_CERT_DIR:-./nginx/certs}:/etc/nginx/certs
@@ -76,6 +80,25 @@ services:
       TF_NUM_INTEROP_THREADS: "1"
       OPENBLAS_NUM_THREADS: "4"
       MFA_REQUIRED_ROLES: ${MFA_REQUIRED_ROLES:-}
+      # Optional single sign-on through Keycloak (leave KEYCLOAK_URL empty for ARGUS's own sign-in). See docs/SSO.md.
+      KEYCLOAK_URL: ${KEYCLOAK_URL:-}
+      KEYCLOAK_REALM: ${KEYCLOAK_REALM:-argus}
+      KEYCLOAK_ISSUER: ${KEYCLOAK_ISSUER:-}
+      KEYCLOAK_AUDIENCE: ${KEYCLOAK_AUDIENCE:-argus-api}
+      KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID:-argus-web}
+      KEYCLOAK_ROLE_CLAIM: ${KEYCLOAK_ROLE_CLAIM:-realm_access.roles}
+      KEYCLOAK_JURISDICTION_CLAIM: ${KEYCLOAK_JURISDICTION_CLAIM:-jurisdiction}
+      # Optional email / SMS notifications (messages never contain case content). See docs/NOTIFICATIONS.md.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-argus@localhost}
+      SMTP_STARTTLS: ${SMTP_STARTTLS:-true}
+      SMS_WEBHOOK_URL: ${SMS_WEBHOOK_URL:-}
+      SMS_WEBHOOK_TOKEN: ${SMS_WEBHOOK_TOKEN:-}
+      NOTIFY_DIGEST_MINUTES: ${NOTIFY_DIGEST_MINUTES:-10}
+      RULES_INTERVAL_SECONDS: ${RULES_INTERVAL_SECONDS:-3600}
       # nginx serves the UI and the API from one origin; 5173 is the Vite dev server (npm run dev).
       CORS_ORIGINS: ${CORS_ORIGINS:-https://localhost,http://localhost:5173}
       PUBLIC_API_BASE_URL: ${PUBLIC_API_BASE_URL:-https://localhost}
@@ -84,6 +107,9 @@ services:
     volumes:
       - ./uploads:/app/uploads
       - vault_secrets:/vault/secrets:ro
+      # DeepFace face-model weights (ArcFace + RetinaFace, ~250 MB). Not part of the image: without this volume they are downloaded
+      # from GitHub every time the container is recreated, which also fails on a network with no internet access. See docs/DEPLOYMENT.md.
+      - deepface_weights:/root/.deepface
     # No host port: reachable only through nginx (TLS) on the compose network.
     expose:
       - "8000"
@@ -196,6 +222,21 @@ services:
     depends_on:
       - vault
 
+  # Long-running: unseals Vault whenever it comes back sealed (every container, daemon or machine restart), so the stack recovers by itself.
+  vault-unsealer:
+    image: hashicorp/vault:1.15
+    entrypoint: ["/bin/sh", "/vault/unsealer.sh"]
+    restart: unless-stopped
+    environment:
+      VAULT_ADDR: http://vault:8200
+      ARGUS_ENV: ${ARGUS_ENV:-development}
+      VAULT_UNSEAL_KEY: ${VAULT_UNSEAL_KEY:-}
+    volumes:
+      - ./vault/unsealer.sh:/vault/unsealer.sh:ro
+      - vault_init:/vault/init:ro
+    depends_on:
+      - vault
+
   # Sidecar: authenticates to Vault (AppRole) and keeps /vault/secrets/* rendered on a tmpfs volume.
   vault-agent:
     image: hashicorp/vault:1.15
@@ -248,12 +289,12 @@ services:
           memory: 512m
 
   neo4j:
-    image: neo4j:latest
+    image: neo4j:2026.07.1
     restart: unless-stopped
     entrypoint:
       - /bin/sh
       - -c
-      - export NEO4J_AUTH="${NEO4J_USER:-neo4j}/$$(cat /vault/secrets/neo4j_password)"; exec tini -g -- /startup/docker-entrypoint.sh neo4j
+      - test -s /vault/secrets/neo4j_password || { echo "neo4j_password not rendered yet" >&2; exit 1; }; export NEO4J_AUTH="${NEO4J_USER:-neo4j}/$$(cat /vault/secrets/neo4j_password)"; exec tini -g -- /startup/docker-entrypoint.sh neo4j
     volumes:
       - neo4j_data:/data
       - vault_secrets:/vault/secrets:ro
@@ -284,7 +325,7 @@ services:
     entrypoint:
       - /bin/sh
       - -c
-      - export ELASTIC_PASSWORD="$$(cat /vault/secrets/elasticsearch_password)"; exec /bin/tini -- /usr/local/bin/docker-entrypoint.sh eswrapper
+      - test -s /vault/secrets/elasticsearch_password || { echo "elasticsearch_password not rendered yet" >&2; exit 1; }; export ELASTIC_PASSWORD="$$(cat /vault/secrets/elasticsearch_password)"; exec /bin/tini -- /usr/local/bin/docker-entrypoint.sh eswrapper
     environment:
       - discovery.type=single-node
       - xpack.security.enabled=true
@@ -313,11 +354,11 @@ services:
           memory: 1500m
 
   minio:
-    image: minio/minio
+    image: minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
     entrypoint:
       - /bin/sh
       - -c
-      - export MINIO_ROOT_USER="$$(cat /vault/secrets/minio_access_key)" MINIO_ROOT_PASSWORD="$$(cat /vault/secrets/minio_secret_key)"; exec minio server /data --console-address ":9001"
+      - test -s /vault/secrets/minio_access_key && test -s /vault/secrets/minio_secret_key || { echo "minio secrets not rendered yet" >&2; exit 1; }; export MINIO_ROOT_USER="$$(cat /vault/secrets/minio_access_key)" MINIO_ROOT_PASSWORD="$$(cat /vault/secrets/minio_secret_key)"; exec minio server /data --console-address ":9001"
     restart: unless-stopped
     volumes:
       - minio_data:/data
@@ -347,7 +388,7 @@ services:
     command:
       - sh
       - -c
-      - exec redis-server --requirepass "$$(cat /vault/secrets/redis_password)" --save 60 1 --loglevel warning
+      - test -s /vault/secrets/redis_password || { echo "redis password not rendered yet" >&2; exit 1; }; exec redis-server --requirepass "$$(cat /vault/secrets/redis_password)" --save 60 1 --loglevel warning
     volumes:
       - vault_secrets:/vault/secrets:ro
     expose:
@@ -374,6 +415,7 @@ secrets:
     file: ${HF_TOKEN_FILE:-/dev/null}
 
 volumes:
+  deepface_weights:
   postgres_data:
   neo4j_data:
   es_data:

@@ -15,11 +15,14 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+import uuid
 import jwt
+
+import revocation
 from fastapi import Header, HTTPException
 
 import config
-from request_context import set_request_user
+from request_context import set_request_user, CROSS_JURISDICTION_ROLES
 from config import JWT_ALGORITHM, JWT_EXPIRE_MINUTES, JWT_SECRET, MFA_ENCRYPTION_KEY, MFA_ISSUER
 
 PBKDF2_ITERATIONS = 200_000
@@ -81,6 +84,13 @@ def _oidc_issuer() -> str:
     return config.KEYCLOAK_ISSUER or f"{config.KEYCLOAK_URL}/realms/{config.KEYCLOAK_REALM}"
 
 
+def public_auth_config() -> dict:
+    """What the web app needs to start sign-in. Public by design: nothing here is secret (the client is a PKCE public client)."""
+    if not oidc_enabled():
+        return {"mode": "local"}
+    return {"mode": "oidc", "issuer": _oidc_issuer(), "client_id": config.KEYCLOAK_CLIENT_ID}
+
+
 def _jwks():
     global _jwk_client
     if _jwk_client is None:
@@ -124,12 +134,18 @@ def user_from_oidc_claims(payload: dict) -> dict:
     if role is None:
         raise HTTPException(status_code=403, detail="Your account has no ARGUS role assigned.")
     username = payload.get("preferred_username") or payload["sub"]
+    jurisdiction = str(payload.get(config.KEYCLOAK_JURISDICTION_CLAIM) or "").strip()
+    if role not in CROSS_JURISDICTION_ROLES and not jurisdiction:
+        # Fail closed. A scoped officer with no jurisdiction would otherwise be matched against records that have none (cases
+        # default to an empty jurisdiction). The usual cause is a Keycloak user-profile that does not declare the attribute, in
+        # which case Keycloak silently drops it from the token (docs/SSO.md).
+        raise HTTPException(status_code=403, detail="Your account has no jurisdiction assigned. Ask an administrator to set it in the identity provider.")
     return {
         "user_id": payload["sub"],
         "employee_id": username,
         "full_name": payload.get("name") or username,
         "role": role,
-        "jurisdiction": str(payload.get(config.KEYCLOAK_JURISDICTION_CLAIM) or ""),
+        "jurisdiction": jurisdiction,
     }
 
 
@@ -146,6 +162,8 @@ async def get_current_user(authorization: Optional[str] = Header(default=None)) 
     if payload.get("purpose"):
         # Short-lived MFA step tokens must never work as session tokens.
         raise HTTPException(status_code=401, detail="Invalid authentication token.")
+    if revocation.is_revoked(payload["sub"], payload.get("iat", 0)):
+        raise HTTPException(status_code=401, detail="Your session has ended. Please sign in again.")
     user = {
         "user_id": payload["sub"],
         "employee_id": payload["employee_id"],
@@ -252,3 +270,35 @@ def decode_purpose_token(token: str, purpose: str) -> str:
     if payload.get("purpose") != purpose:
         raise HTTPException(status_code=401, detail="Invalid or expired sign-in step. Please start again.")
     return payload["sub"]
+
+
+# ---------------------------------------------------------------------------
+# Case share tickets (QR / deep links)
+# ---------------------------------------------------------------------------
+# A ticket is NOT a credential. It carries a `purpose` claim, which get_current_user rejects, so it can never authenticate a
+# request; the person opening a shared link still signs in (with MFA) and is subject to jurisdiction scoping and the
+# sensitive-case justification gate. It only proves that a named officer shared this one case, and until when.
+
+SHARE_PURPOSE = "case_share"
+SHARE_GONE = "This share link is invalid or has expired."      # one message for every failure: no oracle on why
+
+
+def create_case_share_token(user: dict, case_id: str, minutes: int) -> tuple[str, datetime]:
+    now = datetime.now(timezone.utc)
+    expires = now + timedelta(minutes=minutes)
+    token = jwt.encode(
+        {"sub": user["user_id"], "purpose": SHARE_PURPOSE, "case_id": str(case_id), "scope": "read",
+         "shared_by": user["full_name"], "jti": uuid.uuid4().hex, "iat": now, "exp": expires},
+        JWT_SECRET, algorithm=JWT_ALGORITHM)
+    return token, expires
+
+
+def decode_case_share_token(token: str, case_id: str) -> dict:
+    """Claims of a valid, unexpired ticket for exactly this case. Anything else is the same 410."""
+    try:
+        claims = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM], options={"require": ["exp", "iat", "sub", "case_id"]})
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=410, detail=SHARE_GONE)
+    if claims.get("purpose") != SHARE_PURPOSE or claims.get("scope") != "read" or claims["case_id"] != str(case_id):
+        raise HTTPException(status_code=410, detail=SHARE_GONE)
+    return claims

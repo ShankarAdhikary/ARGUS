@@ -51,6 +51,37 @@ async def hotspots(
     return collection
 
 
+@router.get("/hotspot-points")
+async def hotspot_points(
+    category: str = Query(default="WOMEN_SAFETY", pattern="^[A-Z_]{3,40}$"),
+    current_user: dict = Depends(get_current_user),
+):
+    """Exact places where FIRs of this type are filed: one entry per location with its count, offence types and location precision."""
+    scope = platform_api.search_scope(current_user)
+    try:
+        rows = await run_in_threadpool(geo_store.hotspot_rows, category, scope)
+        result = geo_risk.hotspot_points(rows, category)
+    except Exception as exc:
+        raise _fail(exc) from exc
+    result["properties"].update({
+        "jurisdiction_filter": scope,
+        "explanation": "Each circle is one place. Locations are the filing police station (or the exact point when the FIR carried one); "
+                       "a circle marked approximate is a district centre. Hotspots show where reports are filed, not where offences happened.",
+    })
+    platform_api.log_action(current_user, action="view_hotspots", resource=f"analytics:hotspot-points:{category}",
+                            extra={"jurisdiction_filter": scope, "places": result["properties"]["places"]})
+    return result
+
+
+@router.get("/hotspot-categories")
+async def hotspot_categories(current_user: dict = Depends(get_current_user)):
+    scope = platform_api.search_scope(current_user)
+    try:
+        return await run_in_threadpool(geo_store.category_counts, scope)
+    except Exception as exc:
+        raise _fail(exc) from exc
+
+
 def _jurisdiction_graph() -> dict:
     """suspects and women-safety FIR counts per jurisdiction, plus each suspect's WSRS, from the graph."""
     with platform_api._neo4j.session() as session:

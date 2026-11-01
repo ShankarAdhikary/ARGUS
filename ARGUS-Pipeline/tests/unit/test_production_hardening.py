@@ -85,6 +85,36 @@ def test_preflight_flags_debug_ports_in_production():
     assert preflight.published_ports({"services": {"a": {"ports": ["127.0.0.1:9001:9001"]}}}) == [("a", 9001)]
 
 
+def test_preflight_requires_production_mfa_tls_and_public_url(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("MFA_REQUIRED_ROLES", "admin,supervisor,analyst")
+    monkeypatch.setenv("PUBLIC_API_BASE_URL", "http://localhost")
+    monkeypatch.setenv("TLS_CERT_DIR", str(tmp_path / "certs"))
+    assert preflight.production_violations({}) == [
+        "MFA_REQUIRED_ROLES must include admin, supervisor, analyst and investigator",
+        "PUBLIC_API_BASE_URL must be a non-local https:// URL",
+        f"TLS_CERT_DIR must contain readable tls.crt and tls.key: {tmp_path / 'certs'}",
+    ]
+
+    certs = tmp_path / "certs"
+    certs.mkdir()
+    (certs / "tls.crt").write_text("certificate")
+    (certs / "tls.key").write_text("private key")
+    monkeypatch.setenv("MFA_REQUIRED_ROLES", "admin,supervisor,analyst,investigator")
+    monkeypatch.setenv("PUBLIC_API_BASE_URL", "https://argus.example")
+    assert preflight.production_violations({}) == []
+
+
+def test_preflight_allows_keycloak_to_manage_mfa(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("KEYCLOAK_URL", "https://sso.example")
+    monkeypatch.setenv("PUBLIC_API_BASE_URL", "https://argus.example")
+    monkeypatch.setenv("TLS_CERT_DIR", str(tmp_path))
+    (tmp_path / "tls.crt").write_text("certificate")
+    (tmp_path / "tls.key").write_text("private key")
+    assert preflight.production_violations({}) == []
+
+
 def test_production_refuses_debug_ports_flag(monkeypatch):
     strong = "9f2c41d07a6b3e58c1d4e7f09a2b6c3d8e5f1a70"
     for name in ("JWT_SECRET", "POSTGRES_PASSWORD", "NEO4J_PASSWORD", "MINIO_SECRET_KEY", "REDIS_PASSWORD", "ELASTICSEARCH_PASSWORD"):

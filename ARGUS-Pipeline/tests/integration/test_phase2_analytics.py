@@ -62,7 +62,7 @@ def test_surveillance_auth_and_cross_zone_alert(client: TestClient, headers: dic
             "suspect_name": "Vikram Singh",
             "camera_id": "PHASE2-TEST-A",
             "zone": "Central Bus Terminal",
-            "timestamp": "2026-09-10T10:30:00",
+            "timestamp": "2026-09-10T10:30:00Z",   # the API requires an explicit UTC offset (bare local times are ambiguous)
             "match_confidence": 0.87,
         },
     )
@@ -73,7 +73,7 @@ def test_surveillance_auth_and_cross_zone_alert(client: TestClient, headers: dic
             "suspect_name": "Vikram Singh",
             "camera_id": "PHASE2-TEST-B",
             "zone": "East Market",
-            "timestamp": "2026-09-10T10:52:00",
+            "timestamp": "2026-09-10T10:52:00Z",
             "match_confidence": 0.84,
         },
     )

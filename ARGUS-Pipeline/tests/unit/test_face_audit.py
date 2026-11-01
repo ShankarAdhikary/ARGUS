@@ -183,3 +183,104 @@ def test_unified_enroll_and_bulk_enrolments_stamp_jurisdiction_and_audit(api):
     assert r.json()["status"] == "success" and faces.registry[-1]["jurisdiction"] == "Test"
     last = main.log_action.call_args.kwargs
     assert last["action"] == "face_bulk_enroll" and last["extra"]["enrolled"] == 1 and len(last["extra"]["zip_sha256"]) == 64
+
+
+# ---------------------------------------------------------------------------
+# Authenticated photo endpoint: filename strictness and containment
+# ---------------------------------------------------------------------------
+
+IMG = "8bc906ba-0b4d-49e2-b1be-5f4e89d9a883.jpeg"
+
+
+class FakeEs:
+    """Stands in for the argus-firs index: `records` are (image_filename, jurisdiction); search() applies the real query's filters."""
+    def __init__(self, records=(), fail=False):
+        self.records, self.fail, self.queries = list(records), fail, []
+
+    def search(self, **kw):
+        if self.fail:
+            raise RuntimeError("es down")
+        self.queries.append(kw)
+        must = kw["query"]["bool"]["must"][0]["wildcard"]["Image.keyword"]["value"]
+        want = kw["query"]["bool"]["filter"][0]["term"]["jurisdiction.keyword"]
+        name = must.rsplit("/", 1)[1]
+        return {"hits": {"hits": [{"_id": "x"}] if (name, want) in self.records else []}}
+
+
+@pytest.fixture
+def photo_api(api, monkeypatch):
+    client, faces, main = api
+    es = FakeEs([(IMG, "Test")])                                     # the test tokens carry jurisdiction "Test"
+    monkeypatch.setattr(main, "es_client", es)
+    (Path("uploads") / IMG).write_bytes(b"\xff\xd8\xffPIXELS")
+    return client, main, es
+
+
+def test_scoped_officer_sees_a_photo_only_when_a_record_in_their_jurisdiction_points_at_it(photo_api):
+    client, main, es = photo_api
+    assert client.get(f"/api/v1/biometric/image/{IMG}", headers=_auth_headers("investigator")).status_code == 200
+    q = es.queries[-1]["query"]["bool"]
+    assert q["filter"] == [{"term": {"jurisdiction.keyword": "Test"}}]                      # the officer's own jurisdiction, from the token
+    assert q["must"][0]["wildcard"]["Image.keyword"]["value"] == f"*/biometric/image/{IMG}"
+
+
+def test_another_jurisdictions_photo_looks_exactly_like_a_missing_one(photo_api):
+    client, main, es = photo_api
+    es.records = [(IMG, "West Range")]                                                      # enrolled by a West Range officer
+    other = client.get(f"/api/v1/biometric/image/{IMG}", headers=_auth_headers("investigator"))        # investigators are the scoped role
+    missing = client.get("/api/v1/biometric/image/00000000-0000-0000-0000-000000000000.jpeg", headers=_auth_headers("investigator"))
+    assert other.status_code == missing.status_code == 404 and other.json() == missing.json() == {"detail": "Image not found."}
+    main.log_action.assert_not_called()                                                     # no audit entry for a view that never happened
+
+
+def test_an_orphan_photo_no_record_points_at_is_hidden_from_scoped_officers_but_not_admins(photo_api):
+    client, main, es = photo_api
+    es.records = []
+    assert client.get(f"/api/v1/biometric/image/{IMG}", headers=_auth_headers("investigator")).status_code == 404
+    assert client.get(f"/api/v1/biometric/image/{IMG}", headers=_auth_headers("admin")).status_code == 200
+
+
+def test_unscoped_roles_never_query_elasticsearch_for_a_photo(photo_api):
+    client, main, es = photo_api
+    for role in ("admin", "supervisor"):
+        assert client.get(f"/api/v1/biometric/image/{IMG}", headers=_auth_headers(role)).status_code == 200
+    assert es.queries == []
+
+
+def test_an_elasticsearch_failure_refuses_scoped_officers_and_does_not_leak(photo_api):
+    client, main, es = photo_api
+    es.fail = True
+    r = client.get(f"/api/v1/biometric/image/{IMG}", headers=_auth_headers("investigator"))
+    assert r.status_code == 404 and "es down" not in r.text
+
+
+def test_biometric_image_serves_a_valid_upload_and_audits(photo_api):
+    client, main, _ = photo_api
+    r = client.get(f"/api/v1/biometric/image/{IMG}", headers=_auth_headers("investigator"))
+    assert r.status_code == 200 and r.content == b"\xff\xd8\xffPIXELS"
+    assert main.log_action.call_args.kwargs["action"] == "view_biometric_image"
+
+
+@pytest.mark.parametrize("name", [
+    "..%2F..%2F..%2Fetc%2Fpasswd", "%2e%2e%2f%2e%2e%2fetc%2fpasswd", f"{IMG}%0A", f"sub%2F{IMG}",
+    f"..%5C{IMG}", "passwd", f"{IMG[:-1]}", "8bc906ba-0b4d-49e2-b1be-5f4e89d9a883.jpeg.php",
+])
+def test_biometric_image_rejects_traversal_and_malformed_names(api, name):
+    client, _, main = api
+    (Path("uploads") / IMG).write_bytes(b"x")
+    r = client.get(f"/api/v1/biometric/image/{name}", headers=_auth_headers("admin"))
+    assert r.status_code == 404 and "passwd" not in r.text and "root:" not in r.text      # handler or router 404, never file contents
+    main.log_action.assert_not_called()
+
+
+def test_biometric_image_does_not_follow_a_symlink_out_of_uploads(api, tmp_path):
+    client, _, main = api
+    secret = tmp_path / "secret.txt"; secret.write_text("top secret")
+    (Path("uploads") / IMG).symlink_to(secret)
+    r = client.get(f"/api/v1/biometric/image/{IMG}", headers=_auth_headers("admin"))
+    assert r.status_code == 404 and b"top secret" not in r.content
+
+
+def test_biometric_image_requires_authentication(api):
+    client, _, _ = api
+    assert client.get(f"/api/v1/biometric/image/{IMG}").status_code in (401, 403)

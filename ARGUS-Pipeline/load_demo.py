@@ -174,7 +174,7 @@ def load_firs_es(es: Elasticsearch, firs: list[dict]) -> None:
 # ---------------------------------------------------------------------------
 
 def main() -> None:
-    base = Path(__file__).parent
+    base = Path(__file__).parent / "data" / "demo"
 
     files = {
         "firs": base / "demo_network_firs.json",

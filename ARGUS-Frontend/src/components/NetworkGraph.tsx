@@ -1,6 +1,7 @@
 import cytoscape, { Core, EdgeSingular, ElementDefinition, NodeSingular } from "cytoscape";
 import { useEffect, useRef, useState } from "react";
 import type { GraphElements } from "../types";
+import { anyOverlap, chooseLayout, labelBox, leavesToCollapse, separate, type Box, type LayoutMode } from "../lib/graphLayout";
 
 // Nova palette — matches CSS design tokens (purple/pink/blue/green)
 const TYPE_COLOR: Record<string, string> = {
@@ -25,8 +26,6 @@ const TYPE_SHAPE: Record<string, string> = {
   event:             "star",
 };
 
-const FIR_COLLAPSE_AT = 12;
-
 interface Props {
   elements: GraphElements;
   height?: number;
@@ -42,8 +41,11 @@ export default function NetworkGraph({ elements, height = 460, onNodeClick, onNo
   const [zoom, setZoom] = useState(1);
   // Suspects can link to dozens of FIRs; showing them all buries the real structure,
   // so leaf FIRs are collapsed by default once there are more than FIR_COLLAPSE_AT of them.
-  const [showFirs, setShowFirs] = useState(false);
-  const [firLeafCount, setFirLeafCount] = useState(0);
+  const [expanded, setExpanded] = useState(false);
+  const [hiddenCount, setHiddenCount] = useState(0);
+  const [choice, setChoice] = useState<"auto" | LayoutMode>("auto");
+  const [usedLayout, setUsedLayout] = useState<LayoutMode>("force");
+  const runLayoutRef = useRef<((mode: "auto" | LayoutMode) => void) | null>(null);
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -57,8 +59,8 @@ export default function NetworkGraph({ elements, height = 460, onNodeClick, onNo
             "background-color":   (ele: NodeSingular) => TYPE_COLOR[ele.data("type")] ?? "#64748b",
             "shape":              (ele: NodeSingular) => (TYPE_SHAPE[ele.data("type")] ?? "ellipse") as "ellipse",
             label: (ele: NodeSingular) => {
-              const hidden = Number(ele.data("hiddenFirs") ?? 0);
-              return hidden ? `${ele.data("label")}\n+${hidden} FIRs` : String(ele.data("label"));
+              const note = String(ele.data("hiddenNote") ?? "");
+              return note ? `${ele.data("label")}\n${note}` : String(ele.data("label"));
             },
             color:                "#e2e8f0",
             "font-size":          11,
@@ -68,7 +70,7 @@ export default function NetworkGraph({ elements, height = 460, onNodeClick, onNo
             "text-margin-y":      6,
             "text-outline-width": 2.5,
             "text-outline-color": "#0b1120",
-            "min-zoomed-font-size": 7,
+            "min-zoomed-font-size": 9,
             width:  (ele: NodeSingular) => nodeSize(ele),
             height: (ele: NodeSingular) => nodeSize(ele),
             "border-width":  1.5,
@@ -133,30 +135,57 @@ export default function NetworkGraph({ elements, height = 460, onNodeClick, onNo
       maxZoom: 4,
     });
 
-    // Collapse leaf FIRs (a single neighbour) into their parent's "+N FIRs" badge when there are many.
-    const leaves = cy.nodes('[type = "fir"]').filter((n) => n.neighborhood("node").length <= 1);
-    setFirLeafCount(leaves.length);
-    if (leaves.length > FIR_COLLAPSE_AT && !showFirs) {
-      leaves.forEach((leaf) => {
-        const parent = leaf.neighborhood("node").first();
-        if (parent.nonempty()) parent.data("hiddenFirs", Number(parent.data("hiddenFirs") ?? 0) + 1);
-        leaf.addClass("hidden");
+    // Fold leaf nodes (one neighbour) into their hub's badge when there are many, so a hub with dozens of spokes stays readable.
+    const liteNodes = cy.nodes().map((n) => ({ id: n.id(), type: String(n.data("type")) }));
+    const liteEdges = cy.edges().map((e) => ({ source: String(e.data("source")), target: String(e.data("target")) }));
+    const groups = expanded ? new Map<string, string[]>() : leavesToCollapse(liteNodes, liteEdges);
+    const allGroups = leavesToCollapse(liteNodes, liteEdges);
+    setHiddenCount([...allGroups.values()].reduce((n, l) => n + l.length, 0));
+    groups.forEach((leafIds, hubId) => {
+      const counts = new Map<string, number>();
+      leafIds.forEach((id) => { const t = String(cy.getElementById(id).data("type")); counts.set(t, (counts.get(t) ?? 0) + 1); cy.getElementById(id).addClass("hidden"); });
+      cy.getElementById(hubId).data("hiddenNote", [...counts].map(([t, n]) => `+${n} ${t.replace("_", " ")}${n === 1 ? "" : "s"}`).join(", "));
+    });
+
+    const visible = () => cy.nodes().not(".hidden") as cytoscape.NodeCollection;
+    const settle = () => {
+      // Push apart any nodes (with their labels) that still touch, then fit.
+      const boxes: Box[] = visible().map((n) => {
+        const size = Number(n.height());
+        const { w, h } = labelBox(size, String(n.style("label")), 11);
+        const p = n.position();
+        return { id: n.id(), x: p.x, y: p.y + (h - size) / 2 - 3, w, h };
       });
-    }
-    cy.elements().not(".hidden").layout({
-      name:            "cose",
-      animate:         false,
-      fit:             true,
-      padding:         50,
-      nodeRepulsion:   () => 22000,
-      idealEdgeLength: () => 120,
-      edgeElasticity:  () => 80,
-      nodeOverlap:     24,
-      componentSpacing: 90,
-      numIter:         1500,
-      gravity:         0.35,
-      randomize:       true,
-    } as cytoscape.LayoutOptions).run();
+      const moved = separate(boxes, 8, 120);
+      cy.batch(() => boxes.forEach((b) => { const m = moved.get(b.id)!; cy.getElementById(b.id).position({ x: m.x, y: m.y - ((b.h - Number(cy.getElementById(b.id).height())) / 2 - 3) }); }));
+      cy.fit(undefined, 40);
+      return !anyOverlap(boxes, moved);
+    };
+    const runLayout = (want: "auto" | LayoutMode) => {
+      const vis = visible();
+      const links = vis.edgesWith(vis);
+      const els = vis.union(links);
+      const mode: LayoutMode = want === "auto"
+        ? chooseLayout(vis.map((n) => ({ id: n.id(), type: String(n.data("type")) })), links.map((e) => ({ source: String(e.data("source")), target: String(e.data("target")) })))
+        : want;
+      setUsedLayout(mode);
+      const degMax = Math.max(1, ...vis.map((n) => n.degree(false)));
+      const hubAt = Math.max(6, degMax * 0.5);
+      const concentric = { name: "concentric", animate: false, fit: false, padding: 40, minNodeSpacing: 36, spacingFactor: 1.15, avoidOverlap: true, nodeDimensionsIncludeLabels: true,
+        concentric: (n: NodeSingular) => (n.degree(false) >= hubAt ? 2 : 1), levelWidth: () => 0.5 };
+      if (mode === "radial") els.layout(concentric as cytoscape.LayoutOptions).run();
+      else if (mode === "layered") {
+        const root = vis.sort((a, b) => b.degree(false) - a.degree(false)).first();
+        els.layout({ name: "breadthfirst", animate: false, fit: false, directed: false, padding: 40, spacingFactor: 1.3, avoidOverlap: true, nodeDimensionsIncludeLabels: true, roots: root.nonempty() ? root : undefined } as cytoscape.LayoutOptions).run();
+      } else {
+        // start from a deterministic arrangement, then let forces refine it, so the picture is the same every time
+        els.layout(concentric as cytoscape.LayoutOptions).run();
+        els.layout({ name: "cose", animate: false, fit: false, randomize: false, padding: 40, nodeRepulsion: () => 9000 + vis.length * 500, idealEdgeLength: () => 110, edgeElasticity: () => 80, nodeOverlap: 40, componentSpacing: 100, numIter: 1000, gravity: 0.3 } as cytoscape.LayoutOptions).run();
+      }
+      settle();
+    };
+    runLayoutRef.current = runLayout;
+    runLayout("auto");
 
     // Node hover → tooltip
     cy.on("mouseover", "node", (evt) => {
@@ -203,7 +232,9 @@ export default function NetworkGraph({ elements, height = 460, onNodeClick, onNo
       cyRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [elements, showFirs]);
+  }, [elements, expanded]);
+
+  useEffect(() => { runLayoutRef.current?.(choice); }, [choice]);
 
   useEffect(() => {
     const cy = cyRef.current;
@@ -280,20 +311,29 @@ export default function NetworkGraph({ elements, height = 460, onNodeClick, onNo
         </span>
       </div>
 
-      {/* FIR collapse toggle */}
-      {firLeafCount > FIR_COLLAPSE_AT && (
-        <button
-          type="button"
-          onClick={() => setShowFirs((v) => !v)}
-          aria-pressed={showFirs}
-          style={{
-            position: "absolute", top: 10, right: 10, zIndex: 10, padding: "5px 11px", fontSize: "0.75rem",
-            borderRadius: 6, border: "1px solid rgba(165,180,252,.4)", background: "rgba(10,14,28,.9)", color: "#c7d2fe", cursor: "pointer",
-          }}
-        >
-          {showFirs ? `Hide ${firLeafCount} FIRs` : `Show ${firLeafCount} FIRs`}
-        </button>
-      )}
+      {/* Layout + fold controls */}
+      <div style={{ position: "absolute", top: 10, right: 10, zIndex: 10, display: "flex", flexDirection: "column", gap: 6, alignItems: "flex-end" }}>
+        <div role="group" aria-label="Graph layout" style={{ display: "flex", gap: 4 }}>
+          {(["auto", "radial", "layered", "force"] as const).map((m) => (
+            <button key={m} type="button" aria-pressed={choice === m} onClick={() => (choice === m ? runLayoutRef.current?.(m) : setChoice(m))}
+              title={m === "auto" ? `Pick the best layout (now: ${usedLayout})` : `${m} layout`}
+              style={{ padding: "4px 9px", fontSize: "0.75rem", borderRadius: 6, cursor: "pointer", textTransform: "capitalize",
+                border: "1px solid rgba(165,180,252,.4)", background: choice === m ? "rgba(124,92,252,.35)" : "rgba(10,14,28,.9)", color: "#c7d2fe" }}>
+              {m}
+            </button>
+          ))}
+          <button type="button" title="Re-spread overlapping nodes" onClick={() => runLayoutRef.current?.(choice)}
+            style={{ padding: "4px 9px", fontSize: "0.75rem", borderRadius: 6, cursor: "pointer", border: "1px solid rgba(165,180,252,.4)", background: "rgba(10,14,28,.9)", color: "#c7d2fe" }}>
+            Re-spread
+          </button>
+        </div>
+        {hiddenCount > 0 && (
+          <button type="button" onClick={() => setExpanded((v) => !v)} aria-pressed={expanded}
+            style={{ padding: "5px 11px", fontSize: "0.75rem", borderRadius: 6, border: "1px solid rgba(165,180,252,.4)", background: "rgba(10,14,28,.9)", color: "#c7d2fe", cursor: "pointer" }}>
+            {expanded ? `Fold ${hiddenCount} leaf nodes` : `Show ${hiddenCount} folded nodes`}
+          </button>
+        )}
+      </div>
 
       {/* Legend */}
       <div style={{ position: "absolute", top: 10, left: 10, display: "flex", flexWrap: "wrap", gap: "4px 8px", maxWidth: 260, zIndex: 10, background: "rgba(10,14,28,.7)", padding: "5px 8px", borderRadius: 6 }}>
@@ -313,7 +353,8 @@ function nodeSize(ele: NodeSingular): number {
   const conf = Number(ele.data("confidence") ?? 0.5);
   if (type === "fir") return 14;
   const base = type === "person" ? 30 : type === "phone" ? 24 : 24;
-  return base + conf * 12;
+  // busier nodes are larger, so hubs read as hubs (capped so a hub never swamps its spokes)
+  return base + conf * 12 + Math.min(34, Math.sqrt(Number(ele.degree(false))) * 6);
 }
 
 function toCyElements(elements: GraphElements): ElementDefinition[] {

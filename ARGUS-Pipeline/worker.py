@@ -56,6 +56,24 @@ neo4j_driver = GraphDatabase.driver(
 )
 
 
+# One financial record: both accounts, the transaction, and (when the record names a holder who already exists as a Suspect) the
+# HOLDS_ACCOUNT link that lets jurisdiction scoping see the account. Exact name match only: a fuzzy match could attach an account to the
+# wrong person. The holder name is also kept on the account so scripts/link_account_holders.py can link it later if the suspect arrives
+# after the transactions.
+FINANCIAL_UPSERT_CYPHER = """
+MERGE (a:FinancialAccount {id: $account_id})
+SET a.bank = $bank, a.currency = $currency, a.holder_name = coalesce($holder, a.holder_name)
+WITH a
+OPTIONAL MATCH (h:Suspect {id: $holder})
+FOREACH (_ IN CASE WHEN h IS NULL THEN [] ELSE [1] END |
+    MERGE (h)-[l:HOLDS_ACCOUNT]->(a) ON CREATE SET l.source = 'ingest', l.linked_at = datetime())
+WITH DISTINCT a
+MERGE (b:FinancialAccount {id: $counterparty})
+MERGE (a)-[t:TRANSACTED_WITH {transaction_id: $transaction_id}]->(b)
+SET t.amount = $amount, t.currency = $currency, t.timestamp = $timestamp, t.direction = $direction, t.source_record_id = $transaction_id
+"""
+
+
 def update_job(event, status, message=None):
     if not event.get("job_id"):
         return
@@ -159,7 +177,7 @@ def process_queue():
                         write_legal_layer(session, legal_record, accused)
                     try:
                         cats = [c["offense_category"] for c in charges_for_record(legal_record)]
-                        geo_store.upsert_fir(record, geo, cats, geo_store.ws_categories(cats) or wsrs.is_ws_text(record))
+                        geo_store.upsert_fir(record, geo, geo_store.categories_for(record, cats), geo_store.ws_categories(cats) or wsrs.is_ws_text(record))
                     except Exception as geo_exc:
                         print(f"[!] PostGIS mirror failed (non-fatal): {geo_exc}")
                     touched_entities.append(accused)
@@ -214,15 +232,7 @@ def process_queue():
                         raise ValueError("Financial record requires account_id and counterparty_account.")
                     with neo4j_driver.session() as session:
                         session.run(
-                            """
-                            MERGE (a:FinancialAccount {id: $account_id})
-                            SET a.bank = $bank, a.currency = $currency
-                            MERGE (b:FinancialAccount {id: $counterparty})
-                            MERGE (a)-[t:TRANSACTED_WITH {transaction_id: $transaction_id}]->(b)
-                            SET t.amount = $amount, t.currency = $currency,
-                                t.timestamp = $timestamp, t.direction = $direction,
-                                t.source_record_id = $transaction_id
-                            """,
+                            FINANCIAL_UPSERT_CYPHER,
                             account_id=account_id,
                             counterparty=counterparty,
                             bank=record.get("bank"),
@@ -231,6 +241,7 @@ def process_queue():
                             amount=record.get("amount"),
                             timestamp=record.get("timestamp"),
                             direction=record.get("direction", "outgoing"),
+                            holder=(record.get("holder_name") or "").strip() or None,
                         )
                     touched_entities.extend([account_id, counterparty])
                 try:

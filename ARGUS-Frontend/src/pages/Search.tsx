@@ -1,14 +1,16 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import EntityCard from "../components/EntityCard";
-import { entityTypeGuess, resolveCheck, searchFirs } from "../lib/api";
+import { createSavedSearch, entityTypeGuess, resolveCheck, searchFirs } from "../lib/api";
 import { rememberSearch } from "../lib/recent";
 import type { ApiRecord } from "../types";
+import { useT } from "../i18n";
 
 type FilterType = "all" | "person" | "phone" | "fir";
 type ViewMode = "grid" | "table";
 
 export default function Search() {
+  const t = useT();
   const [params, setParams] = useSearchParams();
   const initial = params.get("q") ?? "";
   const [query, setQuery]         = useState(initial);
@@ -20,6 +22,10 @@ export default function Search() {
   const [error, setError]         = useState("");
   const [searched, setSearched]   = useState(false);
   const [total, setTotal]         = useState(0);
+  const [saving, setSaving]       = useState(false);
+  const [saveName, setSaveName]   = useState("");
+  const [saveNotify, setSaveNotify] = useState(true);
+  const [saveMsg, setSaveMsg]     = useState<{ ok: boolean; text: string } | null>(null);
 
   async function runSearch(q: string) {
     if (!q.trim()) return;
@@ -43,6 +49,13 @@ export default function Search() {
 
   useEffect(() => { if (initial) void runSearch(initial); }, []); // eslint-disable-line
 
+  async function saveSearch(e: FormEvent) {
+    e.preventDefault();
+    setSaveMsg(null);
+    try { await createSavedSearch(saveName.trim() || query.trim(), query.trim(), saveNotify); setSaveMsg({ ok: true, text: t("saved.saved") }); setSaving(false); setSaveName(""); }
+    catch (err) { setSaveMsg({ ok: false, text: err instanceof Error ? err.message : "Could not save." }); }
+  }
+
   function submit(e: FormEvent) {
     e.preventDefault();
     setParams(query ? { q: query } : {});
@@ -60,8 +73,8 @@ export default function Search() {
     <main>
       <header className="page-header">
         <div className="page-header-left">
-          <span className="eyebrow">Entity search</span>
-          <h1>Search</h1>
+          <span className="eyebrow">{t("search.eyebrow")}</span>
+          <h1>{t("search.title")}</h1>
           <p className="page-subtitle">
             Search across FIRs, CDRs, financial records and surveillance. Fuzzy matching and alias detection included.
           </p>
@@ -72,21 +85,21 @@ export default function Search() {
       <div className="card sticky-filter" style={{ marginBottom: 16 }}>
         <form className="inline-form" onSubmit={submit}>
           <input
-            aria-label="Search people, phones, vehicles and FIRs" placeholder="Name, phone number, FIR number…"
+            aria-label={t("search.title")} placeholder={t("search.placeholder")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             autoFocus
             style={{ fontSize: "0.9rem", padding: "11px 14px" }}
           />
           <button disabled={loading}>
-            {loading ? "Searching…" : "Search"}
+            {loading ? t("common.loading") : t("common.search")}
           </button>
         </form>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
           <div className="filter-chips" style={{ marginTop: 0 }}>
             {(["all", "person", "phone", "fir"] as FilterType[]).map((f) => (
               <button key={f} type="button" className={`chip ${filter === f ? "chip-active" : ""}`} onClick={() => setFilter(f)}>
-                {f === "all" ? "All types" : f.charAt(0).toUpperCase() + f.slice(1)}
+                {f === "all" ? t("common.all") : f === "person" ? t("search.suspects") : f === "phone" ? t("search.phones") : t("search.firs")}
               </button>
             ))}
           </div>
@@ -110,8 +123,17 @@ export default function Search() {
               ? `${filtered.length} result${filtered.length === 1 ? "" : "s"}${filter !== "all" ? ` (filtered from ${total})` : ""} for "${query}"`
               : `No results for "${query}".`}
           </p>
+          {query.trim() && <button type="button" className="secondary" onClick={() => { setSaving((v) => !v); setSaveMsg(null); }}>{t("saved.save_search")}</button>}
         </div>
       )}
+      {saving && (
+        <form className="card merge-form" onSubmit={saveSearch} style={{ marginBottom: 12 }}>
+          <label>{t("saved.name_label")}<input value={saveName} onChange={(e) => setSaveName(e.target.value)} placeholder={query} maxLength={100} /></label>
+          <label className="checkbox-row"><input type="checkbox" checked={saveNotify} onChange={(e) => setSaveNotify(e.target.checked)} />{t("saved.notify_label")}</label>
+          <button>{t("saved.save_search")}</button>
+        </form>
+      )}
+      {saveMsg && <p className={saveMsg.ok ? "hint" : "error"} role={saveMsg.ok ? "status" : "alert"}>{saveMsg.text}</p>}
 
       {/* Fuzzy suggestions */}
       {suggestions.length > 0 && (
@@ -165,12 +187,12 @@ export default function Search() {
           <table className="audit-table">
             <thead>
               <tr>
-                <th>FIR ID</th>
+                <th>{t("hunt.fir_id")}</th>
                 <th>Accused</th>
                 <th>Station</th>
-                <th>Date</th>
+                <th>{t("common.date")}</th>
                 <th>Network</th>
-                <th>Actions</th>
+                <th>{t("common.actions")}</th>
               </tr>
             </thead>
             <tbody>

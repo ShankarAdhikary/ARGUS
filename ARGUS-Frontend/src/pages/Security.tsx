@@ -2,17 +2,25 @@ import { FormEvent, useEffect, useState } from "react";
 import PageHeader from "../components/PageHeader";
 import QrCode from "../components/QrCode";
 import RecoveryCodes from "../components/RecoveryCodes";
-import { mfaDisable, mfaEnable, mfaSetup, mfaStatus } from "../lib/api";
+import { useNavigate } from "react-router-dom";
+import { changeOwnPassword, mfaDisable, mfaEnable, mfaSetup, mfaStatus } from "../lib/api";
+import { useAuth } from "../lib/auth";
+import { useT } from "../i18n";
 
 type Status = { enabled: boolean; required: boolean; recovery_codes_left: number };
 
 export default function Security() {
+  const t = useT();
   const [status, setStatus] = useState<Status | null>(null);
   const [setup, setSetup] = useState<{ secret: string; uri: string } | null>(null);
   const [codes, setCodes] = useState<string[] | null>(null);
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const { authConfig, logout } = useAuth();
+  const navigate = useNavigate();
+  const [pw, setPw] = useState({ current: "", next: "", again: "" });
+  const [pwMsg, setPwMsg] = useState("");
 
   const refresh = () => mfaStatus().then(setStatus).catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not load status."));
   useEffect(() => { void refresh(); }, []);
@@ -27,61 +35,91 @@ export default function Security() {
   const enable = (e: FormEvent) => { e.preventDefault(); void run(async () => { const r = await mfaEnable(code.trim()); setCodes(r.recovery_codes); setSetup(null); setCode(""); await refresh(); }); };
   const disable = (e: FormEvent) => { e.preventDefault(); void run(async () => { await mfaDisable(code.trim()); setCode(""); setCodes(null); await refresh(); }); };
 
+  async function savePassword(e: FormEvent) {
+    e.preventDefault();
+    setPwMsg("");
+    if (pw.next !== pw.again) { setPwMsg(t("users.change_mismatch")); return; }
+    setBusy(true);
+    try {
+      await changeOwnPassword(pw.current, pw.next);
+      logout();                                           // the server ended every session of this account, including this one
+      navigate("/login?changed=1", { replace: true });
+    } catch (err) {
+      setPwMsg(err instanceof Error ? err.message : "Could not change the password.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <main>
-      <PageHeader eyebrow="Account" title="Security">
-        Protect your account with a second step at sign-in, using any authenticator app (Google Authenticator, Microsoft Authenticator, Authy, 1Password…).
+      <PageHeader eyebrow={t("security.eyebrow")} title={t("security.title")}>
+{t("shell.sec_intro")}
       </PageHeader>
 
       <section className="card" style={{ maxWidth: 560 }}>
-        <span className="section-label">Two-step verification</span>
-        {!status && !error && <p className="hint">Loading…</p>}
+        <span className="section-label">{t("shell.sec_title")}</span>
+        {!status && !error && <p className="hint">{t("shell.loading")}</p>}
         {status && (
           <p style={{ margin: "6px 0 14px" }}>
-            Status:{" "}
-            <strong style={{ color: status.enabled ? "var(--green)" : "var(--amber)" }}>{status.enabled ? "On" : "Off"}</strong>
-            {status.required && <span className="hint"> · required for your role</span>}
-            {status.enabled && <span className="hint"> · {status.recovery_codes_left} recovery codes left</span>}
+            {t("shell.sec_status")}:{" "}
+            <strong style={{ color: status.enabled ? "var(--green)" : "var(--amber)" }}>{status.enabled ? t("shell.on") : t("shell.off")}</strong>
+            {status.required && <span className="hint"> · {t("shell.sec_required")}</span>}
+            {status.enabled && <span className="hint"> · {t("shell.sec_codes_left", { n: status.recovery_codes_left })}</span>}
           </p>
         )}
 
         {codes && (
           <div style={{ marginBottom: 16 }}>
-            <p className="lead-notice" role="status"><strong>Save these recovery codes now.</strong> They are shown once and each works a single time.</p>
+            <p className="lead-notice" role="status"><strong>{t("shell.sec_save_codes")}</strong> {t("shell.sec_shown_once")}</p>
             <RecoveryCodes codes={codes} />
           </div>
         )}
 
-        {status && !status.enabled && !setup && <button onClick={() => void begin()} disabled={busy}>Set up two-step verification</button>}
+        {status && !status.enabled && !setup && <button onClick={() => void begin()} disabled={busy}>{t("shell.sec_setup")}</button>}
 
         {setup && (
           <form onSubmit={enable}>
             <div className="mfa-enroll">
               <QrCode value={setup.uri} />
-              <p className="hint">Scan with your authenticator app, or enter this key manually:</p>
+              <p className="hint">{t("shell.sec_scan")}</p>
               <code className="mfa-secret">{setup.secret.match(/.{1,4}/g)?.join(" ")}</code>
             </div>
-            <label>6-digit code
+            <label>{t("shell.sec_code")}
               <input value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" placeholder="123456" maxLength={7} autoFocus />
             </label>
             <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-              <button disabled={busy || !code.trim()}>Turn on</button>
-              <button type="button" className="secondary" onClick={() => setSetup(null)}>Cancel</button>
+              <button disabled={busy || !code.trim()}>{t("shell.sec_turn_on")}</button>
+              <button type="button" className="secondary" onClick={() => setSetup(null)}>{t("shell.cancel")}</button>
             </div>
           </form>
         )}
 
         {status?.enabled && !status.required && (
           <form onSubmit={disable} style={{ marginTop: 8 }}>
-            <label>Enter a current code (or a recovery code) to turn it off
+            <label>{t("shell.sec_disable_prompt")}
               <input value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" placeholder="123456" maxLength={16} />
             </label>
-            <button className="secondary" disabled={busy || !code.trim()} style={{ marginTop: 10 }}>Turn off</button>
+            <button className="secondary" disabled={busy || !code.trim()} style={{ marginTop: 10 }}>{t("shell.sec_turn_off")}</button>
           </form>
         )}
 
         {error && <p className="error" role="alert" style={{ marginTop: 12 }}>{error}</p>}
       </section>
+
+      {authConfig?.mode !== "oidc" && (
+        <section className="card" style={{ maxWidth: 560, marginTop: 16 }} aria-labelledby="pw-h">
+          <span id="pw-h" className="section-label">{t("users.change_title")}</span>
+          <form onSubmit={savePassword}>
+            <label>{t("users.change_current")}<input type="password" autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} required /></label>
+            <label>{t("users.change_new")}<input type="password" autoComplete="new-password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} required /></label>
+            <label>{t("users.change_confirm")}<input type="password" autoComplete="new-password" value={pw.again} onChange={(e) => setPw({ ...pw, again: e.target.value })} required /></label>
+            <p className="hint">{t("users.change_hint")}</p>
+            {pwMsg && <p className="error" role="alert">{pwMsg}</p>}
+            <button disabled={busy}>{t("users.change_submit")}</button>
+          </form>
+        </section>
+      )}
     </main>
   );
 }

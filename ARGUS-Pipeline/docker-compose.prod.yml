@@ -1,0 +1,57 @@
+# PRODUCTION override. Use together with the base file and a production .env:
+#   python scripts/preflight.py && docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# Requires ARGUS_ENV=production, SEED_DEMO_USERS=false, MFA_REQUIRED_ROLES set and TLS_CERT_DIR pointing at the real
+# tls.crt / tls.key. See ../docs/DEPLOYMENT.md.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "10"
+
+services:
+  nginx:
+    logging: *logging
+    environment:
+      ARGUS_ENV: production
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsk https://localhost/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+  api:
+    logging: *logging
+    environment:
+      ARGUS_ENV: production
+      SEED_DEMO_USERS: "false"
+      # Voice biometrics stay off until calibrated on real recordings (production refuses to start otherwise).
+      VOICEPRINT_ENABLED: "false"
+  worker:
+    logging: *logging
+    environment:
+      ARGUS_ENV: production
+  vault:
+    logging: *logging
+  vault-agent:
+    logging: *logging
+  vault-init:
+    environment:
+      ARGUS_ENV: production
+    # No dev copy of the unseal key on disk: VAULT_UNSEAL_KEY must come from .env or your secret store.
+    volumes: !override
+      - ./vault/init.sh:/vault/init.sh:ro
+      - vault_auth:/vault/auth
+  postgres:
+    logging: *logging
+  neo4j:
+    logging: *logging
+  elasticsearch:
+    logging: *logging
+  minio:
+    logging: *logging
+  redis:
+    logging: *logging
+    # AOF in addition to snapshots: the job queue and login-lockout counters survive a crash.
+    command:
+      - sh
+      - -c
+      - test -s /vault/secrets/redis_password || { echo "redis password not rendered yet" >&2; exit 1; }; exec redis-server --requirepass "$$(cat /vault/secrets/redis_password)" --save 60 1 --appendonly yes --loglevel warning

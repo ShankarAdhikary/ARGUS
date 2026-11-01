@@ -86,6 +86,8 @@ POSTGRES_DB = os.getenv("POSTGRES_DB", "argus_db")
 
 JWT_SECRET = _require("JWT_SECRET", "argus-dev-secret-change-in-production" if _DEV_MODE else None)
 JWT_ALGORITHM = "HS256"
+# Lifetime of a case share link (QR). Kept short on purpose; the link never grants access by itself.
+SHARE_TOKEN_MINUTES = max(1, min(int(os.getenv("SHARE_TOKEN_MINUTES", "60")), 24 * 60))
 JWT_EXPIRE_MINUTES = int(os.getenv("JWT_EXPIRE_MINUTES", "480" if _DEV_MODE else "60"))
 
 # Built-in TOTP MFA (authenticator apps). Roles listed here MUST enrol before they can sign in;
@@ -94,6 +96,20 @@ MFA_REQUIRED_ROLES = [r.strip() for r in os.getenv("MFA_REQUIRED_ROLES", "").spl
 MFA_ISSUER = os.getenv("MFA_ISSUER", "ARGUS")
 # Fernet key used to encrypt TOTP secrets at rest. Generate: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 MFA_ENCRYPTION_KEY = _secret("MFA_ENCRYPTION_KEY") or ""
+
+# Notifications (email and SMS). Both are optional; with neither configured alerts stay in the app. Messages never carry case content.
+SMTP_HOST = os.getenv("SMTP_HOST", "")
+SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
+SMTP_USER = os.getenv("SMTP_USER", "")
+SMTP_PASSWORD = _secret("SMTP_PASSWORD") or ""
+SMTP_FROM = os.getenv("SMTP_FROM", "argus@localhost")
+SMTP_STARTTLS = os.getenv("SMTP_STARTTLS", "true").lower() == "true"
+SMS_WEBHOOK_URL = os.getenv("SMS_WEBHOOK_URL", "")            # your SMS gateway: receives POST {"to": "...", "message": "..."}
+SMS_WEBHOOK_TOKEN = _secret("SMS_WEBHOOK_TOKEN") or ""
+NOTIFY_DIGEST_MINUTES = int(os.getenv("NOTIFY_DIGEST_MINUTES", "10"))     # at most one message per person per channel in this window
+NOTIFY_INTERVAL_SECONDS = int(os.getenv("NOTIFY_INTERVAL_SECONDS", "60"))
+RULES_INTERVAL_SECONDS = int(os.getenv("RULES_INTERVAL_SECONDS", "3600"))
+PUBLIC_BASE_URL = os.getenv("PUBLIC_API_BASE_URL", "https://localhost").rstrip("/")
 
 # Hindi/Indic NER fallback (off by default: needs the optional requirements-indic.txt and a ~400 MB model download).
 ENABLE_INDIC_NER = os.getenv("ENABLE_INDIC_NER", "false").lower() == "true"
@@ -107,6 +123,7 @@ KEYCLOAK_URL = os.getenv("KEYCLOAK_URL", "").rstrip("/")
 KEYCLOAK_REALM = os.getenv("KEYCLOAK_REALM", "argus")
 KEYCLOAK_ISSUER = os.getenv("KEYCLOAK_ISSUER", "")            # defaults to <KEYCLOAK_URL>/realms/<realm>; set if the public issuer differs
 KEYCLOAK_AUDIENCE = os.getenv("KEYCLOAK_AUDIENCE", "argus-api")
+KEYCLOAK_CLIENT_ID = os.getenv("KEYCLOAK_CLIENT_ID", "argus-web")   # the web app's PUBLIC client (authorization code + PKCE, no secret)
 KEYCLOAK_ROLE_CLAIM = os.getenv("KEYCLOAK_ROLE_CLAIM", "realm_access.roles")   # dotted path to the list of role names
 KEYCLOAK_JURISDICTION_CLAIM = os.getenv("KEYCLOAK_JURISDICTION_CLAIM", "jurisdiction")
 

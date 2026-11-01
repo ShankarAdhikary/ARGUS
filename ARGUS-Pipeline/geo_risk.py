@@ -209,3 +209,57 @@ def diffuse_risk(
         })
     out.sort(key=lambda r: (-r["score"], r["jurisdiction"]))
     return out[:top]
+
+
+# ---------------------------------------------------------------------------
+# Hotspot points: exact places, not grid cells
+# ---------------------------------------------------------------------------
+
+LEVEL_PRECISION = {"point": "exact point supplied with the FIR", "station": "police-station location", "district": "district centre (approximate)"}
+
+
+def tier_for(count: int, ranked_counts: list[int]) -> str:
+    """high / medium / low by rank among the places shown: top ~15% high, next ~35% medium, the rest low.
+    A place with a single FIR is never 'high' unless every place has one."""
+    if not ranked_counts:
+        return "low"
+    ordered = sorted(ranked_counts, reverse=True)
+    n = len(ordered)
+    high_cut = ordered[max(0, math.ceil(n * 0.15) - 1)]
+    med_cut = ordered[max(0, math.ceil(n * 0.50) - 1)]
+    if count >= high_cut and (count > 1 or max(ordered) == 1):
+        return "high"
+    return "medium" if count >= med_cut and count > 1 else "low"
+
+
+def hotspot_points(rows: list[dict], category: Optional[str] = None) -> dict:
+    """Group geocoded FIR rows by exact place (same coordinates to ~100 m) and describe each: how many FIRs, which offence types,
+    how precise the location is, the latest filing date. Returns {"properties": {...}, "places": [...]} sorted busiest first."""
+    groups: dict[tuple, dict] = {}
+    for r in rows:
+        key = (round(float(r["lat"]), 3), round(float(r["lon"]), 3))
+        g = groups.setdefault(key, {"lat": float(r["lat"]), "lon": float(r["lon"]), "count": 0, "types": {}, "stations": {}, "jurisdictions": set(), "levels": set(), "latest": None})
+        g["count"] += 1
+        for c in r.get("offense_categories") or []:
+            g["types"][c] = g["types"].get(c, 0) + 1
+        if r.get("station"):
+            g["stations"][r["station"]] = g["stations"].get(r["station"], 0) + 1
+        if r.get("jurisdiction"):
+            g["jurisdictions"].add(r["jurisdiction"])
+        if r.get("geocode_level"):
+            g["levels"].add(r["geocode_level"])
+        d = r.get("filed_on")
+        d = d.isoformat() if hasattr(d, "isoformat") else (str(d) if d else None)
+        if d and (g["latest"] is None or d > g["latest"]):
+            g["latest"] = d
+    counts = [g["count"] for g in groups.values()]
+    places = []
+    for g in sorted(groups.values(), key=lambda x: -x["count"]):
+        level = "district" if "district" in g["levels"] else ("station" if "station" in g["levels"] else "point")
+        name = max(g["stations"], key=g["stations"].get) if g["stations"] else None
+        places.append({
+            "lat": round(g["lat"], 5), "lon": round(g["lon"], 5), "name": name, "count": g["count"], "tier": tier_for(g["count"], counts),
+            "types": [{"type": t, "count": n} for t, n in sorted(g["types"].items(), key=lambda kv: -kv[1])],
+            "jurisdictions": sorted(g["jurisdictions"]), "precision": level, "precision_note": LEVEL_PRECISION[level], "latest": g["latest"],
+        })
+    return {"properties": {"category": category, "places": len(places), "firs": sum(counts), "label": LEAD_LABEL}, "places": places}

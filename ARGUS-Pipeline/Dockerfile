@@ -13,10 +13,10 @@ FROM python:3.12-slim
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libgl1 libglib2.0-0 libsm6 libxext6 ffmpeg && \
+    libgl1 libglib2.0-0 libsm6 libxext6 ffmpeg fonts-lohit-deva && \
     rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt requirements-indic.txt requirements-voice.txt ./
+COPY requirements.txt requirements-indic.txt requirements-transcription.txt ./
 RUN --mount=type=cache,target=/root/.cache/pip pip install --default-timeout=120 --retries 10 -r requirements.txt
 # Indic NER stack (on by default, ~2-3 GB). Opt out with: docker compose build --build-arg INSTALL_INDIC_NER=false api
 # ai4bharat/IndicNER is a GATED HuggingFace model: accept its terms on huggingface.co, then pass a read token as a build
@@ -44,7 +44,7 @@ ARG WHISPER_MODEL=small
 ENV WHISPER_CACHE_DIR=/opt/whisper-cache
 RUN --mount=type=cache,target=/root/.cache/pip \
     if [ "$INSTALL_VOICE" = "true" ]; then \
-      pip install --default-timeout=120 --retries 10 -r requirements-voice.txt --extra-index-url https://download.pytorch.org/whl/cpu && \
+      pip install --default-timeout=120 --retries 10 -r requirements-transcription.txt --extra-index-url https://download.pytorch.org/whl/cpu && \
       mkdir -p "$WHISPER_CACHE_DIR" && \
       python -c "import whisper; whisper.load_model('${WHISPER_MODEL}', download_root='${WHISPER_CACHE_DIR}')"; \
     fi
@@ -52,11 +52,11 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 # Voice biometrics: SpeechBrain ECAPA-TDNN speaker embeddings (public model, weights baked in so it runs air-gapped).
 # Installed so the evaluation (scripts/evaluate_voiceprint.py) can run in the image; the endpoints are OFF at run time until
 # VOICEPRINT_ENABLED=true, which must wait for that evaluation. Opt out with --build-arg INSTALL_VOICEPRINT=false.
-COPY requirements-voiceprint.txt ./
+COPY requirements-speaker-id.txt ./
 ARG INSTALL_VOICEPRINT=true
 RUN --mount=type=cache,target=/root/.cache/pip \
     if [ "$INSTALL_VOICEPRINT" = "true" ]; then \
-      pip install --default-timeout=120 --retries 10 -r requirements-voiceprint.txt --extra-index-url https://download.pytorch.org/whl/cpu && \
+      pip install --default-timeout=120 --retries 10 -r requirements-speaker-id.txt --extra-index-url https://download.pytorch.org/whl/cpu && \
       mkdir -p /opt/speechbrain-cache && \
       python -c "from speechbrain.inference.speaker import EncoderClassifier; EncoderClassifier.from_hparams(source='speechbrain/spkrec-ecapa-voxceleb', savedir='/opt/speechbrain-cache/ecapa', run_opts={'device': 'cpu'})"; \
     fi

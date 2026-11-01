@@ -332,33 +332,28 @@ class TestPatterns:
 
 class TestAlerts:
     def test_create_alert_rule(self, monkeypatch):
+        """The classic watch-rule request still works (now owned by the caller); the rest is covered in test_alerts.py."""
         import datetime
         import uuid
 
         rule_uuid = uuid.UUID("eeeeeeee-0000-0000-0000-000000000005")
         rule_row = {
-            "rule_id": rule_uuid,
-            "entity_value": "Vikram Singh",
-            "created_by": "Unit Tester",
-            "created_at": datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc),
+            "rule_id": rule_uuid, "rule_type": "entity", "name": None, "entity_value": "Vikram Singh", "params": {}, "active": True,
+            "notify_email": False, "notify_sms": False, "owner_id": "00000000-0000-0000-0000-000000000099",
+            "created_at": datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc), "last_evaluated_at": None,
         }
-        # The endpoint calls get_cursor once for INSERT RETURNING;
-        # log_action is patched out via the autouse fixture.
-        import platform_api as _pa
-        ctx, _ = _make_cursor_ctx(single_row=rule_row)
-        monkeypatch.setattr(_pa, "get_cursor", lambda **kw: ctx)
+        import alerts_api as _aa
+        ctx, cur = _make_cursor_ctx(single_row=rule_row)
+        cur.fetchone.side_effect = [{"n": 0}, rule_row]               # the rule count, then the INSERT ... RETURNING
+        monkeypatch.setattr(_aa, "get_cursor", lambda **kw: ctx)
+        monkeypatch.setattr(_aa, "log_action", MagicMock())
 
         from main import app
         client = TestClient(app)
-        response = client.post(
-            "/api/v1/alerts/rules",
-            json={"entity_value": "Vikram Singh"},
-            headers=_auth_headers(),
-        )
+        response = client.post("/api/v1/alerts/rules", json={"entity_value": "Vikram Singh"}, headers=_auth_headers())
         assert response.status_code == 200
         data = response.json()
-        assert data["entity_value"] == "Vikram Singh"
-        assert data["rule_id"] == str(rule_uuid)
+        assert data["entity_value"] == "Vikram Singh" and data["rule_id"] == str(rule_uuid)
 
 
 class TestBurnerCutoff:
@@ -456,3 +451,16 @@ class TestWomenSafetyFlag:
         from platform_api import _women_safety_sentence
         assert "26 of the linked FIRs (43%)" in _women_safety_sentence(True, 26, 0.43, "X")
         assert "none of the linked FIRs" in _women_safety_sentence(False, 0, 0.0, "X")
+
+
+def test_case_notes_and_case_fields_have_length_limits():
+    """Found by the QA sweep: a 20,000-character note used to be accepted. Notes are capped; empty ones are refused."""
+    import pytest
+    from pydantic import ValidationError
+    import platform_api as pa
+    assert pa.CaseNoteRequest(content="x" * pa.MAX_NOTE_CHARS).content
+    for bad in ("", "x" * (pa.MAX_NOTE_CHARS + 1)):
+        with pytest.raises(ValidationError):
+            pa.CaseNoteRequest(content=bad)
+    with pytest.raises(ValidationError):
+        pa.CaseCreateRequest(title="t" * 201, fir_number="F1", jurisdiction="Central District")

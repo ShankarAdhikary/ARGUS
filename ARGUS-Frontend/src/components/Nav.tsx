@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../lib/auth";
+import { TKey, useI18n } from "../i18n";
+import { useTheme } from "../lib/useTheme";
+import { alertsUnreadCount } from "../lib/api";
 
 const Icons = {
   dashboard: (
@@ -75,52 +78,66 @@ const ArgusLogo = () => (
 
 const SECTIONS = [
   {
-    label: "Investigate",
+    label: "nav.section_investigate" as TKey,
     links: [
-      { to: "/",        label: "Dashboard",       icon: Icons.dashboard, end: true },
-      { to: "/search",  label: "Search",          icon: Icons.search },
-      { to: "/resolve", label: "Name Resolution", icon: Icons.search },
-      { to: "/network", label: "Network Map",     icon: Icons.network },
-      { to: "/cases",   label: "Cases",           icon: Icons.cases },
+      { to: "/",        label: "nav.dashboard" as TKey,       icon: Icons.dashboard, end: true },
+      { to: "/search",  label: "nav.search" as TKey,          icon: Icons.search },
+      { to: "/resolve", label: "nav.entity_resolution" as TKey, icon: Icons.search },
+      { to: "/network", label: "nav.network" as TKey,     icon: Icons.network },
+      { to: "/cases",   label: "nav.cases" as TKey,           icon: Icons.cases },
+      { to: "/saved",   label: "nav.saved" as TKey,           icon: Icons.search },
     ],
   },
   {
-    label: "Intelligence",
+    label: "nav.section_intelligence" as TKey,
     links: [
-      { to: "/patterns", label: "Patterns",       icon: Icons.patterns },
-      { to: "/geo-risk", label: "Geographic Risk", icon: Icons.network },
-      { to: "/alerts",   label: "Alerts",         icon: Icons.alerts },
-      { to: "/hunt",     label: "Biometric Hunt", icon: Icons.biometric },
-      { to: "/biometric/fingerprint", label: "Fingerprint", icon: Icons.biometric },
-      { to: "/biometric/voiceprint", label: "Voiceprint", icon: Icons.biometric },
+      { to: "/patterns", label: "nav.patterns" as TKey,       icon: Icons.patterns },
+      { to: "/geo-risk", label: "nav.geographic_risk" as TKey, icon: Icons.network },
+      { to: "/merges", label: "nav.merge_queue" as TKey, icon: Icons.search, roles: ["supervisor", "admin"] },
+      { to: "/alerts",   label: "nav.alerts" as TKey,         icon: Icons.alerts },
+      { to: "/hunt",     label: "nav.hunt" as TKey, icon: Icons.biometric },
+      { to: "/biometric/fingerprint", label: "nav.fingerprint" as TKey, icon: Icons.biometric },
+      { to: "/biometric/voiceprint", label: "nav.voiceprint" as TKey, icon: Icons.biometric },
     ],
   },
   {
-    label: "Analytics",
+    label: "nav.analytics" as TKey,
     links: [
-      { to: "/analytics/wsrs", label: "High-Risk Suspects", icon: Icons.patterns, roles: ["supervisor", "admin"] },
+      { to: "/analytics/wsrs", label: "nav.wsrs_leaderboard" as TKey, icon: Icons.patterns, roles: ["supervisor", "admin"] },
     ],
   },
   {
-    label: "Data",
+    label: "nav.section_data" as TKey,
     links: [
-      { to: "/ingestion", label: "Ingestion",     icon: Icons.ingestion },
+      { to: "/ingestion", label: "nav.ingestion" as TKey,     icon: Icons.ingestion },
     ],
   },
   {
-    label: "System",
+    label: "nav.section_system" as TKey,
     links: [
-      { to: "/security", label: "Security", icon: Icons.admin },
-      { to: "/admin", label: "Admin", icon: Icons.admin, roles: ["admin"] },
+      { to: "/security", label: "nav.security" as TKey, icon: Icons.admin },
+      { to: "/admin", label: "nav.admin" as TKey, icon: Icons.admin, roles: ["admin"] },
     ],
   },
 ];
 
 export default function Nav() {
   const { user, logout } = useAuth();
+  const { t, lang, setLang } = useI18n();
+  const { pref, cycle } = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
   const [open, setOpen] = useState(false);
+  const [unread, setUnread] = useState(0);
+  // Unread alert count for the badge; refreshed every minute and when you navigate (e.g. after reading them).
+  useEffect(() => {
+    if (!user) return;
+    let alive = true;
+    const load = () => alertsUnreadCount().then((r) => { if (alive) setUnread(r.unread); }).catch(() => undefined);
+    load();
+    const id = window.setInterval(load, 60_000);
+    return () => { alive = false; window.clearInterval(id); };
+  }, [user, location.pathname]);
   // Phones get a slide-in menu: close it after navigating, or on Escape.
   useEffect(() => setOpen(false), [location.pathname]);
   useEffect(() => {
@@ -130,8 +147,7 @@ export default function Nav() {
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
   function signOut() {
-    logout();
-    navigate("/", { replace: true });
+    if (!logout()) navigate("/", { replace: true });       // single sign-on: the browser is already on its way to Keycloak
   }
   if (!user) return null;
 
@@ -152,7 +168,7 @@ export default function Nav() {
   return (
     <>
       <div className="mobile-bar">
-        <button type="button" className="mobile-menu-btn" aria-label={open ? "Close menu" : "Open menu"} aria-expanded={open} aria-controls="main-nav" onClick={() => setOpen((v) => !v)}>
+        <button type="button" className="mobile-menu-btn" aria-label={open ? t("nav.close_menu") : t("nav.open_menu")} aria-expanded={open} aria-controls="main-nav" onClick={() => setOpen((v) => !v)}>
           <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
             {open ? <path d="M4 4l12 12M16 4L4 16" /> : <path d="M3 5h14M3 10h14M3 15h14" />}
           </svg>
@@ -181,7 +197,7 @@ export default function Nav() {
         if (!visible.length) return null;
         return (
           <div key={section.label} className="sidebar-section">
-            <p className="sidebar-section-label">{section.label}</p>
+            <p className="sidebar-section-label">{t(section.label)}</p>
             <div className="sidebar-links">
               {visible.map((l) => (
                 <NavLink
@@ -191,7 +207,8 @@ export default function Nav() {
                   className={({ isActive }) => isActive ? "sidebar-link active" : "sidebar-link"}
                 >
                   {l.icon}
-                  {l.label}
+                  {t(l.label)}
+                  {l.to === "/alerts" && unread > 0 && <span className="nav-badge" aria-label={`${unread} unread`}>{unread > 99 ? "99+" : unread}</span>}
                 </NavLink>
               ))}
             </div>
@@ -199,6 +216,33 @@ export default function Nav() {
         );
       })}
 
+      {/* Language: English is the default, Hindi is opt-in */}
+      <button
+        type="button"
+        className="lang-toggle"
+        onClick={() => setLang(lang === "en" ? "hi" : "en")}
+        aria-label={t("nav.switch_language")}
+        title={t("nav.switch_language")}
+        lang={lang === "en" ? "hi" : "en"}
+      >
+        {lang === "en" ? t("nav.language_toggle") : t("nav.language_toggle_hi")}
+      </button>
+
+      {/* Theme: follows the system until the officer picks one */}
+      <button
+        type="button"
+        className="lang-toggle theme-toggle"
+        onClick={cycle}
+        aria-label={t("nav.theme_switch", { current: t(`nav.theme_${pref}` as "nav.theme_auto") })}
+        title={t("nav.theme_switch", { current: t(`nav.theme_${pref}` as "nav.theme_auto") })}
+      >
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          {pref === "light" && <><circle cx="8" cy="8" r="3" /><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M12.6 3.4l-1 1M4.4 11.6l-1 1" /></>}
+          {pref === "dark" && <path d="M13 9.5A5.5 5.5 0 116.5 3 4.5 4.5 0 0013 9.5z" />}
+          {pref === "auto" && <><circle cx="8" cy="8" r="5.5" /><path d="M8 2.5v11" /><path d="M8 2.5a5.5 5.5 0 010 11z" fill="currentColor" /></>}
+        </svg>
+        {t(`nav.theme_${pref}` as "nav.theme_auto")}
+      </button>
 
       {/* User */}
       <div className="sidebar-user">
@@ -213,7 +257,7 @@ export default function Nav() {
         </div>
         <button className="sidebar-logout" onClick={signOut}>
           {Icons.logout}
-          Sign out
+          {t("nav.sign_out")}
         </button>
       </div>
     </nav>

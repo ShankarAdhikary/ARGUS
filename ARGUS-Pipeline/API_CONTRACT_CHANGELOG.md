@@ -24,6 +24,8 @@ the application and regenerating this file in the same change.
 - `GET /api/v1/analytics/wsrs-leaderboard` rows now also carry `fir_count`, `jurisdictions` and `computed_at`; the response has a top-level `computed_at`.
 - `POST /api/v1/resolve/check`, `POST /api/v1/resolve/decision` and `GET /api/v1/resolve/decisions` are now jurisdiction-scoped for scoped roles (candidates outside scope are not returned; an out-of-scope name in a decision answers 404; decision history shows the caller's own decisions only). `decisions` accepts `limit` (1-100).
 - New frontend pages: `/analytics/wsrs` (supervisor, admin), `/biometric/voiceprint`, `/resolve`.
+- `POST /api/v1/surveillance/event` is now jurisdiction-scoped and no longer creates suspects: an unknown suspect, or one outside a scoped officer's jurisdiction, answers 404 `Unknown suspect.` (identical for both). `timestamp` must be ISO-8601 with a UTC offset or `Z` and not in the future (422 otherwise); it is stored as UTC `YYYY-MM-DDTHH:MM:SSZ`. The sighting records `entered_by` and is no longer labelled "Synthetic"; FIR ids in the returned alert are limited to the caller's jurisdiction. The audit entry carries suspect, zone and seen-at time.
+- `GET /api/v1/surveillance/sightings` is jurisdiction-scoped and each row carries `entered_by` (null for ingested camera events).
 
 ## Known intentional MVP boundaries
 
@@ -233,3 +235,99 @@ been run on real recordings.
   `thresholds` and `calibrated` per print type; `POST .../match` returns `threshold_used` and `calibrated`.
 - The voice and fingerprint evaluations now share their statistics (`evalstats.py`).
 
+
+## Suspect merge proposals
+
+- `POST /api/v1/cases/{case_id}/merge` (investigator, analyst, supervisor): body `{primary_suspect_id, duplicate_suspect_id, reason (1-500)}` ->
+  `{merge_id, status: "pending_approval", merged_at: null, created_by}`. **Proposal only**: no graph change and no approval step yet.
+  422 for a self-merge, 404 `Unknown suspect.` when either suspect is unknown or outside the caller's jurisdiction (indistinguishable),
+  403 for a case in another jurisdiction, 409 when the same pair is already pending (either order). Audit action `propose_merge`.
+- `GET /api/v1/cases/{case_id}/merge`: reasons are private: officers see their own proposals, supervisors all.
+- New table `merge_requests` (case-scoped by row-level security like notes). Suspect ids are Neo4j names, so they are stored as text.
+- Note: `openapi-mvp-v1.json` has not been regenerated for the other endpoints added since MVP (fingerprint, evidence, WSRS and
+  analytics ones); only this endpoint was added to it.
+
+## Pattern scoping, pattern timeline and case share links
+
+- **Fix:** `GET /patterns` now applies the caller's jurisdiction to the phone-hub, financial-structuring and centrality patterns too (only
+  the repeat-offender and co-accused patterns were scoped before). A pattern is shown to a scoped officer only when **every** entity in it
+  is in their jurisdiction. `POST /patterns/{id}/feedback` answers 404 and writes nothing for a pattern the caller cannot see.
+- `GET /api/v1/patterns/timeline?pattern_type=&from_date=&to_date=` (any role): weekly (ISO, Monday) activity behind a pattern type, for the
+  patterns the caller can see: calls (`phone_cluster_hub`), 9,000-9,999 transfers (`financial_structuring`) or FIR dates
+  (`repeat_offender_recurrence`, `co_accused_cluster`). Response `{pattern_type, bucket: "week", supported, data: [{date, count, patterns,
+  confidence_avg}], undated_events}`. Quiet weeks are returned as zero; no fixed look-back (omit the dates for the whole span).
+  `central_network_hub` is structural: `supported: false`. 422 for an unknown type, a bad date or `from_date > to_date`. Audit `view_pattern_timeline`.
+- `POST /api/v1/cases/{case_id}/qr` body `{justification?}` -> `{share_url, token_expires_at, scope: "read"}`. The URL is
+  `<PUBLIC_API_BASE_URL>/cases/{id}?share=<ticket>`; no case data is in it. The QR image is drawn by the web app (no `qr_data_url`).
+  Sensitive cases need a justification (428). Lifetime `SHARE_TOKEN_MINUTES` (default 60, max 1440).
+- `GET /api/v1/cases/{case_id}/share/check?token=` (signed-in users): validates a ticket and returns `{valid, shared_by, expires_at, scope}`;
+  any failure (expired, forged, wrong case, wrong kind) is the same 410. **A ticket is not a credential**: it carries a `purpose` claim that
+  the session dependency rejects, so it cannot authenticate any request. The recipient still signs in (with MFA) and `GET /cases/{id}` still
+  applies jurisdiction scoping and the sensitive-case justification gate. Audit: `create_case_share`, `open_case_share`, `case_share_rejected`.
+
+## Contract regenerated; photo scoping; account bootstrap
+
+- `openapi-mvp-v1.json` is now generated from the code (`scripts/export_openapi.py`) and a unit test fails when it is stale. This
+  brought in the endpoints added since the MVP that were missing from it: WSRS and analytics (`/analytics/wsrs`, `wsrs-leaderboard`,
+  `wsrs/recompute`, `hotspots`, `risk-forecast`, `repeat-victims`, `charge-patterns`), `/network/charges`, fingerprint (`status`,
+  `enroll`, `match`, `bulk-enroll-zip`), `/evidence/ledger`, `/evidence/verify/{file_id}` and `/ingest/voice`; changed definitions:
+  `/resolve/decisions`, `/biometric/hunt`. Nothing was removed.
+- **Behaviour change:** `GET /biometric/image/{filename}` now answers 404 to a jurisdiction-scoped officer (investigator) unless a FIR
+  record in their own jurisdiction points at the photo. Missing, orphaned, other-jurisdiction and lookup-failure cases are
+  indistinguishable. Admin, supervisor and analyst are unaffected.
+- With row-level security active, a case in another jurisdiction is invisible, so case endpoints (including the merge and share
+  endpoints) answer 404 `Case not found.` to a scoped officer, not 403. The 403 branch remains as a second line of defence.
+- `scripts/bootstrap_admin.py` creates accounts (there is still no user-management endpoint).
+
+## Single sign-on in the web app
+
+- `GET /api/v1/auth/config` (public): `{mode: "local"}` or `{mode: "oidc", issuer, client_id}`. Lets one web build serve both sign-in
+  modes; nothing secret is exposed (the web client is a PKCE public client). New env: `KEYCLOAK_CLIENT_ID` (default `argus-web`).
+- **Behaviour change (SSO mode only):** a Keycloak token for a jurisdiction-scoped role (investigator) with no `jurisdiction` claim is
+  refused with 403 "Your account has no jurisdiction assigned" instead of being treated as the empty jurisdiction. Admin, supervisor and
+  analyst are unaffected.
+- docker-compose now passes the `KEYCLOAK_*` settings to the `api` container (they were never forwarded, so SSO could not work in
+  Docker) and to `nginx`, whose Content-Security-Policy is generated at start-up (`nginx/20-csp.sh`) and allows the Keycloak origin in
+  `connect-src` only when SSO is configured and the origin is a plain `http(s)://host[:port]`.
+
+## Operations features (user management, merge approval, case lifecycle, notifications, accounts, saved searches, reports, custody, trends, admin dashboards)
+
+New and changed endpoints (the full list is in `openapi-mvp-v1.json`, regenerated):
+
+- **User management (admin):** `/admin/users` (list, create), `/admin/users/{employee_id}` (update role, jurisdiction, active, contact), `reset-password`, `unlock`, `/admin/jurisdictions`. Rules: no self role-change or self-deactivation, the last active admin is protected, an investigator needs a jurisdiction. Role/jurisdiction/active changes and password resets end that user's sessions (Redis marker, fail-open). Temporary passwords are shown once and must be changed at first sign-in: **login now returns `password_change_required` and `change_token`** for such accounts; `POST /auth/password`, `POST /auth/password/change-required`. Inactive accounts are refused (403) after a correct password.
+- **Merge approval:** `/merge-requests` (supervisor/admin queue), `/merge-requests/mine`, `/{id}/approve|reject|revert`. Approval writes a reversible `ALIAS_OF` edge tagged with the merge id; revert removes only that edge. The proposer cannot decide their own request.
+- **Case lifecycle:** `PATCH /cases/{id}` (status, assignee, priority, due date, with reasons for close/reopen), `POST /cases/bulk` (max 50, per-case results), `GET /cases/{id}/timeline`, `/cases/{id}/related`, `/officers`. `GET /cases` gains `status`, `assigned_to`, `priority`, `overdue`, `sort` filters; case summaries gain `priority`, `assigned_to`, `due_date`, `overdue`, `closed_at`, `updated_at`.
+- **Alerts and notifications:** alert rules are now owner-scoped (**behaviour change: previously alerts were visible across users and jurisdictions**). Rule types `burner_phone` and `pattern`, per-day idempotent alerts, in-app inbox plus optional email/SMS digests (counts only, never case content). Endpoints under `/alerts` and `/notifications/preferences`. A background worker evaluates rules (`RULES_INTERVAL_SECONDS`, disable with `DISABLE_BACKGROUND_JOBS`). New env: `SMTP_*`, `SMS_*`, `NOTIFY_*`.
+- **Financial accounts:** `HOLDS_ACCOUNT` links between suspects and accounts, `/accounts/...` endpoints, scoped investigators see accounts held by suspects in their jurisdiction. `scripts/link_account_holders.py` links existing data.
+- **Saved searches and watchlists:** `/saved-searches`, `/watchlists` (including copy-from-case, sensitive cases need a justification). Re-run on a schedule as the owner; alert on new results.
+- **Reports:** `/reports/templates`, `POST /reports/export` (brief, dossier, custom; PDF/DOCX; network snapshot image; response headers `X-Report-Export-Id`, `X-Report-Sha256`, `X-Report-Signature`), `/reports/verify`, `/reports/exports`. The signature is an HMAC keyed from the server secret: tamper evidence, not a public-key signature.
+- **Evidence:** `GET /evidence/custody` (who uploaded, verified, when, chain position); uploads and verifications also appear on the case timeline.
+- **Patterns:** `/patterns/timeline` gains `bucket=week|month` and `trend`; new `/patterns/trends`.
+- **Admin dashboards (admin):** `/admin/audit/search` (text, user, role, action, resource, date; paged), `/admin/audit/export` (CSV, capped at 10 000 rows, formula-safe, itself audited), `/admin/audit/actions`, `/admin/login-activity`, `/admin/access-report`, `/admin/notification-health`. `GET /cases/{id}/access-log` (admin/supervisor): who viewed, exported or was refused access to a case.
+
+## Geographic risk: hotspots by exact place
+
+- `GET /api/v1/analytics/hotspot-points?category=` returns one entry per place (location, FIR count, high/medium/low tier, offence types, jurisdictions, latest filing date, and a `precision` of `point`, `station` or `district`) instead of gridded density boxes. `GET /api/v1/analytics/hotspot-categories` lists the offence types present, for the map's type filter. Both are limited to the caller's jurisdiction like the existing `/hotspots`, which is unchanged.
+- FIRs without IPC/BNS sections now get an offence type from their crime-network label (narcotics, hawala, cybercrime ...).
+- `scripts/backfill_fir_geo.py` places FIRs already in Elasticsearch on the map (records loaded by the demo loader or before geocoding never reached the spatial table). Run once: `docker compose exec api python scripts/backfill_fir_geo.py`.
+
+## Polish
+
+- A broad alert rule now raises at most 10 individual alerts per evaluation (the strongest matches) plus one "More matches" summary a day; the full list stays available through Preview. Previously a rule could create dozens of alerts at once.
+- `scripts/backfill_case_timeline.py` gives cases that pre-date the timeline a starting history (opened, notes, pinned entities) at their original times, marked `backfilled`.
+- The network snapshot in reports now draws Devanagari labels (the image installs `fonts-lohit-deva`); other non-Latin scripts still show as `?`, and so does all non-Latin text in the PDF body.
+
+## Deadlines, case diary and "my day"
+
+- `GET/POST /api/v1/cases/{id}/deadlines`, `PATCH /api/v1/cases/{id}/deadlines/{deadline_id}`: charge-sheet, court hearing, notice, bank-freeze request or other. Each has a countdown (`days_left`, `state`: overdue / today / soon / later). Investigators and supervisors edit; analysts and admins read. Moving a date later, or reopening a closed deadline, needs a reason. Nothing is deleted (a cancelled deadline stays). The list also returns typical-period presets (60 / 90 days from a start date) as shortcuts only: the officer confirms the legal date.
+- `GET/POST /api/v1/cases/{id}/diary`: dated entries (not in the future, up to 5,000 characters) that the database role can never update or delete.
+- `GET /api/v1/me/today`: deadlines due within 7 days or overdue, overdue cases, what others changed on the caller's cases in the last day, unread alerts, and merge proposals awaiting a supervisor. Investigators see their assigned cases; other roles see every case they may open.
+- Reminders (alert kind `deadline`) go to the case's assignee, or whoever opened it, 7, 3 and 1 day before, on the day, and once overdue; one alert per deadline per stage.
+- New timeline events: `deadline_added`, `deadline_done`, `deadline_cancelled`, `deadline_reopened`, `deadline_moved`, `diary_entry`. Sensitive cases need `?justification=` for these endpoints, as for the case.
+- Input limits: case notes 1-5,000 characters; case title, FIR number, jurisdiction, entity fields, resolution notes and login fields now have maximum lengths.
+
+## First-day usability fixes
+
+- `POST /api/v1/cases`: a case opened by an **investigator** is now assigned to them from the start; a supervisor's new case stays unassigned. (Previously nobody owned it, so it never showed under "Assigned to me" or in the day view and its deadline reminders went nowhere.)
+- `GET /api/v1/me/today` gains `unassigned` (investigators and supervisors): open cases in the caller's jurisdiction that nobody owns yet, urgent and high priority first.
+- Web app: person pages open with an "At a glance" summary (FIR count, phones used, phones they call most, cases) above the source record; the new-case form pre-fills and locks the investigator's jurisdiction; the merge panel offers the case's people as one-click chips; long values wrap at spaces instead of mid-word.
