@@ -95,6 +95,19 @@ real identity, agency-feed, notification, legal, compliance, and security work t
 Future agency adapters can be contract-tested offline with
 `ARGUS-Pipeline/scripts/validate_adapter_fixture.py` before any connector is permitted to write to the ingestion queue.
 
+## Documentation
+
+| Guide | Purpose |
+|---|---|
+| [Deployment](docs/DEPLOYMENT.md) | Local, demo, and production-oriented deployment procedures |
+| [Testing](docs/TESTING.md) | Backend, frontend, acceptance, smoke, and adapter validation |
+| [External readiness](docs/EXTERNAL_READINESS.md) | Ownership matrix and evidence required before live integrations |
+| [SSO](docs/SSO.md) | Optional Keycloak/OIDC configuration |
+| [Notifications](docs/NOTIFICATIONS.md) | Inbox, email, and SMS delivery configuration |
+| [Operations features](docs/OPERATIONS_FEATURES.md) | Operational behavior and safety limits |
+| [Security policy](SECURITY.md) | Vulnerability reporting and demo-data boundaries |
+| [Requirements archive](docs/requirements/) | Product, technical, architecture, and UI reference documents |
+
 ## What it does
 
 - **Investigate:** search, entity profiles, the network explorer, case workspace with a timeline, status, assignment, due dates, bulk actions and related cases.
@@ -198,7 +211,7 @@ search, graph, analytics, patterns and sightings, MFA, a hash-chained audit log,
 Follow [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): it covers the production compose override (`docker-compose.prod.yml`),
 backups, the go-live checklist and what stays outside this repo: disk encryption at rest (host-level), multi-node high
 availability, browser SSO, real data-source connectors (CCTNS, ICJS and others), the real police-station master, and
-independent security audits. `WORK_PLAN_24H.md` keeps the original build record.
+independent security audits. The current implementation is documented in the guides above; the original planning drafts are not part of the release package.
 
 ## Screenshots
 

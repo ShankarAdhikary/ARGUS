@@ -1,6 +1,7 @@
 # ARGUS — 7-Day Build: Per-Person Task Distribution
 
-Reorganized from `ARGUS_7Day_Work_Plan.md` — same plan, grouped by person instead of by day, so each teammate can see their own path end-to-end.
+This reference is grouped by person instead of by day, so each teammate can
+see their own path end-to-end.
 
 **Scoping reminder:** the PRD/TRD/Architecture docs describe an 18-month, national-scale, government-certified system. None of that is buildable in 7 days. This plan is scoped to a single-node demo stack with synthetic data only — treat the full docs as "what this becomes later," not the Day 1–7 checklist.
 

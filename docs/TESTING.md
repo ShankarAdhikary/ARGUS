@@ -1,8 +1,12 @@
-# Testing
+# Testing and verification
+
+Run commands from the repository root unless a command explicitly changes
+directory. The backend unit suite uses synthetic fixtures and mocked external
+services; live checks require a disposable Compose stack.
 
 | Layer | Command | What it covers |
 |---|---|---|
-| Backend unit tests | `cd ARGUS-Pipeline && ARGUS_ENV=development python -m pytest tests/unit` | Rules, scoping, signing, geography, admin tools, and adapter contract validation. External services are stubbed. |
+| Backend unit tests | `cd ARGUS-Pipeline && set -a && . ./.env && set +a && python -m pytest tests/unit -q` | Rules, scoping, signing, geography, admin tools, and adapter contract validation. External services are stubbed. |
 | Frontend tests | `cd ARGUS-Frontend && npm run build` | Hindi/English key check, unit tests (filters, timeline, theme, SSO, lifecycle, graph layout), type check. |
 | Demo smoke checks | `bash scripts/demo-smoke.sh` | Checks the live health endpoint, frontend shell and API documentation route without adding test data. |
 | Demo diagnostics | `bash scripts/demo-diagnostics.sh` | Read-only Compose status and health output plus safe recovery commands; never prints `.env` files. |
@@ -10,7 +14,7 @@
 | Adapter fixture contract | `python ARGUS-Pipeline/scripts/validate_adapter_fixture.py fixture.json --jurisdiction "Central District" --schema-version "2026-01"` | Offline validation of external-feed provenance, payload hashes, approved schema version, jurisdiction scope, and idempotency keys. |
 | Acceptance (agent suite) | `python tests/acceptance/run_agent_suite.py` | One test per written acceptance criterion, run through the SDLC agent suite. |
 | Mutation check | `python tests/acceptance/mutation_check.py` | Breaks the code on purpose in a temporary copy; every break must fail a test. |
-| Live checks, integration | see README "Tests" | Need a disposable stack: they write audit rows, which cannot be deleted. |
+| Live checks, integration | See the live-check section below | Require a disposable stack; these checks write audit rows that cannot be deleted. |
 
 ## Acceptance criteria and the agent suite
 
