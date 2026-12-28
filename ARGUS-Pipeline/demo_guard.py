@@ -50,8 +50,8 @@ def find_in_database() -> list[str]:
 
 
 def assert_no_demo_credentials() -> None:
-    """Startup guard. No-op in development and when SSO has switched local sign-in off; raises in production on any hit."""
-    if config._DEV_MODE or config.KEYCLOAK_URL:
+    """Startup guard. Police mode checks even in development or with SSO enabled."""
+    if not config.POLICE_MODE and (config._DEV_MODE or config.KEYCLOAK_URL):
         return
     try:
         found = find_in_database()

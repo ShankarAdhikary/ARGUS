@@ -40,6 +40,14 @@ def _require(key: str, default: str | None = None) -> str:
 
 
 _DEV_MODE = os.getenv("ARGUS_ENV", "production").lower() in ("dev", "development", "local")
+_POLICE_MODE_VALUE = os.getenv("ARGUS_POLICE_MODE", "false").strip().lower()
+if _POLICE_MODE_VALUE not in {"true", "false"}:
+    raise RuntimeError("[ARGUS] ARGUS_POLICE_MODE must be true or false")
+POLICE_MODE = _POLICE_MODE_VALUE == "true"
+if POLICE_MODE:
+    # Transformers/Hugging Face must use only files already present on disk.
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["TRANSFORMERS_OFFLINE"] = "1"
 
 MINIO_ENDPOINT = os.getenv("MINIO_ENDPOINT", "localhost:9000")
 MINIO_ACCESS_KEY = _secret("MINIO_ACCESS_KEY") or "admin"
@@ -171,6 +179,12 @@ def assert_production_safe() -> None:
     if problems:
         raise RuntimeError("[ARGUS] Unsafe production configuration: " + "; ".join(problems))
 
+
+def assert_police_safe() -> None:
+    """The pilot must never start with demo seeding, including in development mode."""
+    if POLICE_MODE and os.getenv("SEED_DEMO_USERS", "false").lower() == "true":
+        raise RuntimeError("[ARGUS] Police mode refuses SEED_DEMO_USERS=true; published demo accounts are unsafe")
+
 # Keyed hash for victim pseudonyms (Aadhaar tokens are never stored raw). Changing it orphans existing Victim nodes.
 VICTIM_HASH_PEPPER = _require("VICTIM_HASH_PEPPER", "argus-dev-victim-pepper" if _DEV_MODE else None)
 
@@ -182,5 +196,5 @@ VOICE_MAX_BYTES = int(os.getenv("VOICE_MAX_BYTES", str(25 * 1024 * 1024)))
 
 # Voice biometrics (speaker identification). Off until scripts/evaluate_voiceprint.py has been run on real recordings:
 # the endpoints are not registered at all while this is false. See docs/voice-biometrics-design.md.
-VOICEPRINT_ENABLED = os.getenv("VOICEPRINT_ENABLED", "false").lower() == "true"
+VOICEPRINT_ENABLED = os.getenv("VOICEPRINT_ENABLED", "false").lower() == "true" and not POLICE_MODE
 VOICEPRINT_CALIBRATION_FILE = os.getenv("VOICEPRINT_CALIBRATION_FILE", "uploads/voiceprint-calibration.json")

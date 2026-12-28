@@ -10,9 +10,10 @@ import os
 import re
 import tempfile
 import threading
+from pathlib import Path
 from typing import Optional
 
-from config import ENABLE_VOICE, WHISPER_CACHE_DIR, WHISPER_MODEL
+from config import ENABLE_VOICE, POLICE_MODE, WHISPER_CACHE_DIR, WHISPER_MODEL
 
 ALLOWED_EXTENSIONS = {".wav", ".mp3", ".m4a", ".webm", ".ogg", ".mp4"}  # webm/ogg/mp4: what browser MediaRecorder produces
 LEAD_LABEL = "investigative lead — verify before use"
@@ -44,6 +45,8 @@ def _get_model():
     global _model
     with _lock:
         if _model is None:
+            if POLICE_MODE and not (Path(WHISPER_MODEL).is_file() or (Path(WHISPER_CACHE_DIR) / f"{WHISPER_MODEL}.pt").is_file()):
+                raise RuntimeError("Police mode requires Whisper weights already on disk")
             try:
                 import whisper
             except ImportError as exc:

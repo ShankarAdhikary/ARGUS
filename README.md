@@ -101,6 +101,7 @@ Future agency adapters can be contract-tested offline with
 |---|---|
 | [Deployment](docs/DEPLOYMENT.md) | Local, demo, and production-oriented deployment procedures |
 | [Testing](docs/TESTING.md) | Backend, frontend, acceptance, smoke, and adapter validation |
+| [Police mode](docs/POLICE_MODE.md) | Offline pilot setting, outbound call inventory and deployment limits |
 | [External readiness](docs/EXTERNAL_READINESS.md) | Ownership matrix and evidence required before live integrations |
 | [SSO](docs/SSO.md) | Optional Keycloak/OIDC configuration |
 | [Notifications](docs/NOTIFICATIONS.md) | Inbox, email, and SMS delivery configuration |

@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { CircleMarker, GeoJSON, MapContainer, Popup, TileLayer, useMap } from "react-leaflet";
+import { CircleMarker, GeoJSON, MapContainer, Popup, useMap } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
 import districts from "../assets/india_districts.geojson?url";
 import ErrorBoundary from "../components/ErrorBoundary";
@@ -80,7 +80,6 @@ function HotspotMap() {
       {empty && <p className="hint">{t("shell.geo_none")}</p>}
       <div className="geo-map" role="application" aria-label="Map of FIR hotspots by place">
         <MapContainer center={[22.5, 79]} zoom={5} scrollWheelZoom style={{ height: "100%", width: "100%" }}>
-          <TileLayer attribution="&copy; OpenStreetMap contributors" url="https://tile.openstreetmap.org/{z}/{x}/{y}.png" />
           {base.data && <GeoJSON data={base.data} style={() => outline} />}
           <FitTo places={places} focus={focus} />
           {/* draw small places last so a busy place never hides a quiet one beneath it */}

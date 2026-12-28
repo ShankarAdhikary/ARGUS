@@ -24,6 +24,7 @@ from config import (
     GROQ_BASE_URL,
     GROQ_MODEL,
     LLM_PROVIDER,
+    POLICE_MODE,
 )
 
 
@@ -107,6 +108,8 @@ def active_provider() -> Optional[tuple[str, str, str, str]]:
     """Returns (name, base_url, api_key, model) for the configured provider, or
     None when no key is available. Both providers speak the OpenAI chat
     completions shape, so only these four values differ."""
+    if POLICE_MODE:
+        return None
     if LLM_PROVIDER == "gemini" and GEMINI_API_KEY:
         return ("gemini", GEMINI_BASE_URL, GEMINI_API_KEY, GEMINI_MODEL)
     if LLM_PROVIDER == "groq" and GROQ_API_KEY:

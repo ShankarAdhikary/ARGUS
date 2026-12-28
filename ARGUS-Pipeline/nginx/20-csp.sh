@@ -10,8 +10,6 @@ if [ -z "$SSO_ORIGIN" ] && { [ -n "${KEYCLOAK_ISSUER:-}" ] || [ -n "${KEYCLOAK_U
   echo "20-csp.sh: KEYCLOAK_URL / KEYCLOAK_ISSUER is not a plain http(s) origin; single sign-on will be blocked by the CSP" >&2
 fi
 CONNECT="'self'${SSO_ORIGIN:+ $SSO_ORIGIN}"
-# OpenStreetMap tiles are the only third-party resource (Geographic Risk map). Point the map at an internal tile server and drop
-# that host from img-src for an air-gapped deployment.
 cat > /etc/nginx/conf.d/argus-csp.conf <<CONF
-add_header Content-Security-Policy "default-src 'self'; img-src 'self' data: blob: https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src ${CONNECT}; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'" always;
+add_header Content-Security-Policy "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src ${CONNECT}; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'" always;
 CONF

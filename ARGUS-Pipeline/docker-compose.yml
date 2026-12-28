@@ -62,6 +62,7 @@ services:
       # from /vault/secrets/* (rendered by vault-agent); none of them is set here.
       SECRETS_DIR: /vault/secrets
       ENABLE_INDIC_NER: ${ENABLE_INDIC_NER:-true}
+      INDIC_NER_MODEL: ${INDIC_NER_MODEL:-ai4bharat/IndicNER}
       ENABLE_VOICE: ${ENABLE_VOICE:-true}
       # Fingerprint engine, swappable from .env (fingerprint:JvmSourceAFISEngine = SourceAFIS through a JVM bridge).
       FINGERPRINT_ENGINE: ${FINGERPRINT_ENGINE:-}
@@ -103,6 +104,7 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-https://localhost,http://localhost:5173}
       PUBLIC_API_BASE_URL: ${PUBLIC_API_BASE_URL:-https://localhost}
       ARGUS_ENV: ${ARGUS_ENV:-development}
+      ARGUS_POLICE_MODE: ${ARGUS_POLICE_MODE:-false}
       SEED_DEMO_USERS: ${SEED_DEMO_USERS:-true}
     volumes:
       - ./uploads:/app/uploads
@@ -156,6 +158,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-argus_db}
       SECRETS_DIR: /vault/secrets
       ARGUS_ENV: ${ARGUS_ENV:-development}
+      ARGUS_POLICE_MODE: ${ARGUS_POLICE_MODE:-false}
     volumes:
       - vault_secrets:/vault/secrets:ro
     depends_on:

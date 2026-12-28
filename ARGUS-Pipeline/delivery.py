@@ -41,14 +41,16 @@ def sms_text(n: int) -> str:
 
 
 def email_configured() -> bool:
-    return bool(config.SMTP_HOST)
+    return bool(config.SMTP_HOST) and not config.POLICE_MODE
 
 
 def sms_configured() -> bool:
-    return bool(config.SMS_WEBHOOK_URL)
+    return bool(config.SMS_WEBHOOK_URL) and not config.POLICE_MODE
 
 
 def send_email(to: str, subject: str, body: str) -> None:
+    if config.POLICE_MODE:
+        raise RuntimeError("Outbound email is disabled in police mode")
     msg = EmailMessage()
     msg["From"], msg["To"], msg["Subject"] = config.SMTP_FROM, to, subject
     msg.set_content(body)
@@ -61,6 +63,8 @@ def send_email(to: str, subject: str, body: str) -> None:
 
 
 def send_sms(to: str, message: str) -> None:
+    if config.POLICE_MODE:
+        raise RuntimeError("Outbound SMS is disabled in police mode")
     req = urllib.request.Request(config.SMS_WEBHOOK_URL, data=json.dumps({"to": to, "message": message}).encode(), method="POST")
     req.add_header("Content-Type", "application/json")
     if config.SMS_WEBHOOK_TOKEN:

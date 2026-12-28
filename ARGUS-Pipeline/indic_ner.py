@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import re
 import threading
+from pathlib import Path
 from typing import Optional
 
-from config import ENABLE_INDIC_NER, INDIC_NER_MIN_SCORE, INDIC_NER_MODEL
+from config import ENABLE_INDIC_NER, INDIC_NER_MIN_SCORE, INDIC_NER_MODEL, POLICE_MODE
 from indic_text import canonical_name, detect_script, normalise_text_digits
 from text_extraction import ExtractedEntity, ExtractedRelationship, ExtractionResult, _regex_fallback
 
@@ -34,6 +35,8 @@ def _get_pipeline():
     global _pipeline
     with _lock:
         if _pipeline is None:
+            if POLICE_MODE and not Path(INDIC_NER_MODEL).is_dir():
+                raise RuntimeError("Police mode requires INDIC_NER_MODEL to be a local model directory")
             try:
                 from transformers import pipeline
             except ImportError as exc:  # optional dependency

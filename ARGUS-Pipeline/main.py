@@ -33,6 +33,7 @@ from config import (
     VOICEPRINT_ENABLED,
     MAX_REQUEST_BYTES,
     assert_production_safe,
+    assert_police_safe,
     ELASTICSEARCH_URL,
     ES_AUTH_KWARGS,
     MINIO_ACCESS_KEY,
@@ -114,8 +115,10 @@ app.include_router(planning_router)
 async def _startup() -> None:
     """Creates the Postgres schema and seeds demo users if they don't exist."""
     assert_production_safe()
+    assert_police_safe()
     # Load the face models in the background so the first Hunt/Enroll isn't a ~minute-long cold start.
-    asyncio.create_task(asyncio.to_thread(_warm_face_models))
+    if not config.POLICE_MODE:
+        asyncio.create_task(asyncio.to_thread(_warm_face_models))
     try:
         init_db()
     except Exception as exc:  # pragma: no cover - surfaced via /health instead
@@ -256,6 +259,8 @@ def _warm_face_models() -> None:
 
 def _represent(img):
     """Blocking ArcFace embedding; always call via asyncio.to_thread so the event loop stays free."""
+    if config.POLICE_MODE:
+        raise RuntimeError("Face model loading is disabled in police mode because weights may be downloaded")
     return DeepFace.represent(img_path=img, model_name="ArcFace", detector_backend="retinaface", enforce_detection=False)
 
 
