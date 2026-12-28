@@ -21,7 +21,8 @@ except ImportError:  # pragma: no cover - exercised only where the library is ab
     sanscript = None
 
 _DEVANAGARI = re.compile(r"[ऀ-ॿ]")
-_DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
+_BENGALI = re.compile(r"[\u0980-\u09ff]")
+_INDIC_DIGITS = str.maketrans("०१२३४५६७८९০১২৩৪৫৬৭৮৯", "01234567890123456789")
 _HONORIFICS = {"shri", "shree", "sri", "smt", "shrimati", "mr", "mrs", "ms", "dr", "km", "kumari"}
 _LATIN_FOLDS = {"ś": "sh", "ṣ": "sh", "ṭ": "t", "ḍ": "d", "ṇ": "n", "ñ": "n", "ṅ": "n", "ṁ": "n", "ṃ": "n", "ḥ": "h", "ā": "a", "ī": "i", "ū": "u", "ṛ": "ri", "ç": "s"}
 
@@ -31,12 +32,13 @@ def has_devanagari(text: str) -> bool:
 
 
 def detect_script(text: str) -> str:
-    """'devanagari', 'latin' or 'mixed' (ignoring digits and punctuation)."""
+    """'devanagari', 'bengali', 'latin' or 'mixed' (ignoring digits and punctuation)."""
     dev = len(_DEVANAGARI.findall(text))
+    ben = len(_BENGALI.findall(text))
     latin = sum(1 for ch in text if ch.isalpha() and ch.isascii() or "LATIN" in unicodedata.name(ch, ""))
-    if dev and latin:
+    if sum(bool(n) for n in (dev, ben, latin)) > 1:
         return "mixed"
-    return "devanagari" if dev else "latin"
+    return "devanagari" if dev else "bengali" if ben else "latin"
 
 
 def _devanagari_to_latin(word: str) -> str:
@@ -44,6 +46,16 @@ def _devanagari_to_latin(word: str) -> str:
     if sanscript is None:
         return word
     itrans = sanscript.transliterate(word, sanscript.DEVANAGARI, sanscript.ITRANS)
+    itrans = itrans.replace("RRi", "ri").replace("RRI", "ri").replace("M", "n").replace("~N", "n").replace(".n", "n").replace("N", "n")
+    if len(itrans) > 2 and itrans.endswith("a") and not itrans.endswith("aa"):
+        itrans = itrans[:-1]
+    return itrans
+
+
+def _bengali_to_latin(word: str) -> str:
+    if sanscript is None:
+        return word
+    itrans = sanscript.transliterate(word, sanscript.BENGALI, sanscript.ITRANS)
     itrans = itrans.replace("RRi", "ri").replace("RRI", "ri").replace("M", "n").replace("~N", "n").replace(".n", "n").replace("N", "n")
     if len(itrans) > 2 and itrans.endswith("a") and not itrans.endswith("aa"):
         itrans = itrans[:-1]
@@ -67,8 +79,9 @@ def canonical_name(name: str) -> str:
         if not raw:
             continue
         # Mixed-script tokens (rare) are split at script boundaries so each half is handled on its own.
-        for part in re.findall(r"[ऀ-ॿ]+|[^ऀ-ॿ]+", raw):
-            folded = _fold_latin(_devanagari_to_latin(part) if has_devanagari(part) else part)
+        for part in re.findall(r"[ऀ-ॿ]+|[\u0980-\u09ff]+|[^ऀ-ॿ\u0980-\u09ff]+", raw):
+            converted = _devanagari_to_latin(part) if has_devanagari(part) else _bengali_to_latin(part) if _BENGALI.search(part) else part
+            folded = _fold_latin(converted)
             if folded:
                 tokens.append(folded)
     if len(tokens) > 1:
@@ -83,7 +96,7 @@ def name_aliases(name: str) -> list[str]:
 
 
 def normalise_text_digits(text: str) -> str:
-    return text.translate(_DEVANAGARI_DIGITS)
+    return text.translate(_INDIC_DIGITS)
 
 
 # ---------------------------------------------------------------------------
@@ -122,15 +135,15 @@ _BNS_CATEGORY = {
 # Common-intention / abetment style sections modify another charge rather than being an offence themselves.
 _MODIFIER_SECTIONS = {"IPC": {"34", "149", "109", "114"}, "BNS": {"3(5)", "3", "49", "54"}}
 
-_IPC_WORDS = r"\bI\.?\s?P\.?\s?C\b\.?|Indian\s+Penal\s+Code|भा\.?\s?द\.?\s?(?:वि|सं)\.?|भारतीय\s+दण्?ड\s+संहिता"
-_BNS_WORDS = r"\bB\.?\s?N\.?\s?S\b\.?|Bharatiya\s+Nyaya\s+Sanhita|भा\.?\s?न्या\.?\s?सं\.?|भारतीय\s+न्याय\s+संहिता|बी\.?\s?एन\.?\s?एस\.?"
+_IPC_WORDS = r"\bI\.?\s?P\.?\s?C\b\.?|Indian\s+Penal\s+Code|भा\.?\s?द\.?\s?(?:वि|सं)\.?|भारतीय\s+दण्?ड\s+संहिता|আইপিসি|ভারতীয়\s+দণ্ডবিধি"
+_BNS_WORDS = r"\bB\.?\s?N\.?\s?S\b\.?|Bharatiya\s+Nyaya\s+Sanhita|भा\.?\s?न्या\.?\s?सं\.?|भारतीय\s+न्याय\s+संहिता|बी\.?\s?एन\.?\s?एस\.?|বিএনএস|ভারতীয়\s+ন্যায়\s+সংহিতা"
 _ACT_WORDS = f"(?:{_IPC_WORDS}|{_BNS_WORDS})"
 _ACT_RE = re.compile(f"(?P<ipc>{_IPC_WORDS})|(?P<bns>{_BNS_WORDS})", re.IGNORECASE)
 _SEC_NUM = r"\d{1,3}(?:-?[A-Za-z]{1,2}(?![A-Za-z]))?(?:\(\d{1,2}\))?(?:\([a-z]\))?"
-_SEC_LIST = rf"{_SEC_NUM}(?:\s*(?:,|/|&|and|और|तथा)\s*{_SEC_NUM})*"
+_SEC_LIST = rf"{_SEC_NUM}(?:\s*(?:,|/|&|and|और|तथा|এবং)\s*{_SEC_NUM})*"
 _SECTION_RE = re.compile(
-    rf"(?:(?:{_ACT_WORDS})\s*[,:\-]?\s*(?:sections?|secs?\.?|u/s|धारा(?:ओं)?)?\s*(?P<pre_list>{_SEC_LIST})"
-    rf"|(?:under\s+)?(?:sections?|secs?\.?|u/ss?|धारा(?:ओं)?)\s*(?P<list>{_SEC_LIST})(?:\s*(?:of|के\s+तहत)?\s*(?:the\s+)?(?:{_ACT_WORDS}))?"
+    rf"(?:(?:{_ACT_WORDS})\s*[,:\-]?\s*(?:sections?|secs?\.?|u/s|धारा(?:ओं)?|ধারা)?\s*(?P<pre_list>{_SEC_LIST})"
+    rf"|(?:under\s+)?(?:sections?|secs?\.?|u/ss?|धारा(?:ओं)?|ধারা)\s*(?P<list>{_SEC_LIST})(?:\s*(?:of|के\s+तहत)?\s*(?:the\s+)?(?:{_ACT_WORDS}))?"
     rf"|(?<![\w.])(?P<bare_list>{_SEC_LIST})\s*(?:{_ACT_WORDS}))",
     re.IGNORECASE,
 )

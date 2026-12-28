@@ -76,6 +76,8 @@ from user_admin_api import router as user_admin_router
 from alerts_api import router as alerts_router
 from saved_api import router as saved_router
 from reports_api import router as reports_router
+from scan_api import router as scan_router
+from import_api import router as import_router
 import rules_engine
 import search_core
 from legal_graph import ensure_schema
@@ -107,6 +109,8 @@ app.include_router(user_admin_router)
 app.include_router(alerts_router)
 app.include_router(saved_router)
 app.include_router(reports_router)
+app.include_router(scan_router)
+app.include_router(import_router)
 app.include_router(evidence_router)
 app.include_router(admin_reports_router)
 app.include_router(planning_router)
@@ -396,6 +400,8 @@ async def ingest_dataset(
                 "sha256": checksum,
                 "record_count": record_count,
                 "jurisdiction": current_user["jurisdiction"],
+                "case_id": case_id,
+                "source_file_id": file_path,
             })
         except Exception:
             redis_client.delete(checksum_key)
@@ -634,231 +640,8 @@ async def get_judge_targets(prison: str = "All", current_user: dict = Depends(ge
     except Exception as e:
         raise HTTPException(status_code=503, detail=_safe_detail(e)) from e
 
-@app.get("/api/v1/network/accused")
-async def get_accused_network(
-    accused_name: str,
-    contact_limit: int = 15,
-    case_id: str | None = Query(default=None),
-    justification: str | None = Query(default=None),
-    before: str | None = Query(default=None, description="ISO timestamp/date snapshot cutoff"),
-    current_user: dict = Depends(get_current_user),
-):
-    try:
-        enforce_case_access(case_id, justification, current_user)
-        scope = search_scope(current_user)
-        fir_query = """
-        MATCH (s:Suspect {id: $name})-[:LINKED_TO_FIR]->(f:FIR)
-        WHERE $before IS NULL OR f.date <= $before
-        RETURN s.id AS accused, collect({id: f.id, jurisdiction: f.jurisdiction}) AS firs
-        """
-        # The suspect's own handsets and who those handsets call. Without this
-        # the person view is only a star of FIRs, with no path into the call
-        # network that the rest of the analytics is built on.
-        phone_query = """
-        MATCH (s:Suspect {id: $name})-[:USES_PHONE]->(p:Phone)
-        RETURN collect(DISTINCT p.id) AS phones
-        """
-        contact_query = """
-        MATCH (s:Suspect {id: $name})-[:USES_PHONE]->(p:Phone)-[c:CALLED]-(other:Phone)
-        WHERE $before IS NULL OR c.timestamp <= $before
-        WITH p.id AS source, other.id AS target, count(c) AS calls
-        ORDER BY calls DESC
-        LIMIT $limit
-        RETURN source, target, calls
-        """
-        with neo4j_driver.session() as session:
-            record = session.run(fir_query, name=accused_name, before=before).single()
-            all_firs = record["firs"] if record else []
-
-            if scope is not None:
-                # A scoped officer only sees a person through FIRs in their own jurisdiction. Someone who exists
-                # only elsewhere gets the same answer as someone who does not exist, so this can't be used to
-                # probe what lies outside the officer's scope (and no 403 that would confirm it).
-                firs = [f["id"] for f in all_firs if f["jurisdiction"] == scope]
-                if not firs:
-                    log_action(current_user, action="view_accused_network", resource=f"accused:{accused_name[:80]}",
-                               extra={"jurisdiction_filter": scope, "in_scope_firs": 0})
-                    return {"status": "success", "message": "No results in your jurisdiction."}
-            else:
-                firs = [f["id"] for f in all_firs]
-
-            phones = session.run(phone_query, name=accused_name).single()
-            phones = phones["phones"] if phones else []
-            contacts = [
-                {"source": r["source"], "target": r["target"], "calls": r["calls"]}
-                for r in session.run(contact_query, name=accused_name, limit=contact_limit, before=before)
-            ]
-
-            log_action(current_user, action="view_accused_network", resource=f"accused:{accused_name[:80]}",
-                       extra={"jurisdiction_filter": scope, "in_scope_firs": len(firs)})
-            if firs or phones:
-                return {
-                    "status": "success",
-                    "accused": accused_name,
-                    "total_firs": len(firs),
-                    "linked_firs": firs,
-                    "phones": phones,
-                    "phone_contacts": contacts,
-                }
-            return {"status": "success", "message": "No connections found in graph."}
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=503, detail=_safe_detail(e)) from e
-
-
-@app.get("/api/v1/network/path")
-async def get_network_path(
-    source: str,
-    target: str,
-    case_id: str | None = Query(default=None),
-    justification: str | None = Query(default=None),
-    current_user: dict = Depends(get_current_user),
-):
-    enforce_case_access(case_id, justification, current_user)
-    scope = search_scope(current_user)
-    query = """
-    MATCH path = shortestPath((a {id: $source})-[*..6]-(b {id: $target}))
-    WITH nodes(path) AS path_nodes, relationships(path) AS path_edges
-    RETURN
-      [n IN path_nodes | {label: head(labels(n)), id: n.id}] AS raw_nodes,
-      [n IN path_nodes | {
-        id: (CASE WHEN head(labels(n)) = 'Suspect' THEN 'person' ELSE toLower(head(labels(n))) END) + ':' + coalesce(n.id, elementId(n)),
-        label: coalesce(n.id, elementId(n)),
-        type: CASE WHEN head(labels(n)) = 'Suspect' THEN 'person' ELSE toLower(head(labels(n))) END
-      }] AS nodes,
-      [r IN path_edges | {
-        id: elementId(r),
-        source: (CASE WHEN head(labels(startNode(r))) = 'Suspect' THEN 'person' ELSE toLower(head(labels(startNode(r)))) END) + ':' + startNode(r).id,
-        target: (CASE WHEN head(labels(endNode(r))) = 'Suspect' THEN 'person' ELSE toLower(head(labels(endNode(r)))) END) + ':' + endNode(r).id,
-        label: type(r),
-        direct: true
-      }] AS edges
-    """
-    with neo4j_driver.session() as session:
-        # A scoped officer only gets paths whose end points and every person/FIR on the way lie in their jurisdiction;
-        # anything else answers exactly like "no path", so the API cannot be used to probe other jurisdictions.
-        allowed = node_in_scope(session, source, scope) and node_in_scope(session, target, scope)
-        record = session.run(query, source=source, target=target).single() if allowed else None
-        if record and not path_in_scope(session, record["raw_nodes"], scope):
-            record = None
-    log_action(
-        current_user,
-        action="find_network_path",
-        resource=f"{source}->{target}",
-        justification=justification,
-        extra={"jurisdiction_filter": scope, "found": bool(record)},
-    )
-    if not record:
-        raise HTTPException(status_code=404, detail="No path found within six hops.")
-    return {"status": "success", "source": source, "target": target, "nodes": record["nodes"], "edges": record["edges"]}
-
-@app.get("/api/v1/network/phone")
-async def get_phone_network(
-    phone_number: str,
-    case_id: str | None = Query(default=None),
-    justification: str | None = Query(default=None),
-    current_user: dict = Depends(get_current_user),
-):
-    try:
-        enforce_case_access(case_id, justification, current_user)
-        scope = search_scope(current_user)
-        query = """
-        MATCH (p:Phone {id: $phone})-[c:CALLED]-(connected:Phone)
-        RETURN connected.id AS connected_phone, c.duration AS duration, c.timestamp AS timestamp
-        """
-        # A handset with no call records can still be attributed to suspects.
-        # Returning only CALLED edges made such phones look unconnected even
-        # when the graph knew exactly who used them.
-        user_query = f"""
-        MATCH (s:Suspect)-[:USES_PHONE]->(p:Phone {{id: $phone}})
-        WHERE $scope IS NULL OR {SUSPECT_IN_SCOPE}
-        RETURN collect(DISTINCT s.id) AS users
-        """
-        with neo4j_driver.session() as session:
-            users_row = session.run(user_query, phone=phone_number, scope=scope).single()
-            users = users_row["users"] if users_row else []
-            # A scoped officer sees a handset only through suspects with FIRs in their jurisdiction. Anyone else's
-            # phone answers like an unknown number (no 403 that would confirm it exists).
-            visible = scope is None or bool(users)
-            connections = []
-            if visible:
-                connections = [{"connected_phone": row["connected_phone"], "duration": row["duration"], "timestamp": row["timestamp"]}
-                               for row in session.run(query, phone=phone_number)]
-            log_action(current_user, action="view_phone_network", resource=f"phone:{phone_number[:40]}", justification=justification,
-                       extra={"jurisdiction_filter": scope, "in_scope": visible})
-
-            return {
-                "status": "success",
-                "phone": phone_number,
-                "total_connections": len(connections),
-                "connections": connections,
-                "users": users,
-            }
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=503, detail=_safe_detail(e)) from e
-
-@app.get("/api/v1/network/financial")
-async def get_financial_network(
-    account_id: str,
-    case_id: str | None = Query(default=None),
-    justification: str | None = Query(default=None),
-    current_user: dict = Depends(get_current_user),
-):
-    """Return direct transaction partners for a FinancialAccount node."""
-    try:
-        enforce_case_access(case_id, justification, current_user)
-        scope = search_scope(current_user)
-        query = """
-        MATCH (a:FinancialAccount {id: $account_id})-[t:TRANSACTED_WITH]-(partner:FinancialAccount)
-        RETURN partner.id AS partner_id, t.amount AS amount, t.direction AS direction,
-               t.timestamp AS timestamp, t.transaction_id AS transaction_id
-        ORDER BY t.timestamp DESC
-        LIMIT 50
-        """
-        # The suspect(s) recorded as holding this account (HOLDS_ACCOUNT), limited to those in the caller's jurisdiction.
-        suspect_query = f"""
-        MATCH (s:Suspect)-[:HOLDS_ACCOUNT]->(:FinancialAccount {{id: $account_id}})
-        WHERE $scope IS NULL OR {SUSPECT_IN_SCOPE}
-        RETURN collect(DISTINCT s.id) AS suspects
-        """
-        with neo4j_driver.session() as session:
-            suspects_row = session.run(suspect_query, account_id=account_id, scope=scope).single()
-            suspects = suspects_row["suspects"] if suspects_row else []
-            # Accounts have no FIR link of their own: a scoped officer sees one only through an in-scope holder.
-            visible = scope is None or bool(suspects)
-            result = session.run(query, account_id=account_id) if visible else []
-            transactions = [
-                {
-                    "partner_id": row["partner_id"],
-                    "amount": row["amount"],
-                    "direction": row["direction"],
-                    "timestamp": row["timestamp"],
-                    "transaction_id": row["transaction_id"],
-                }
-                for row in result
-            ]
-        log_action(
-            current_user,
-            action="view_financial_network",
-            resource=f"account:{account_id}",
-            justification=justification,
-            extra={"jurisdiction_filter": scope, "in_scope": visible},
-        )
-        return {
-            "status": "success",
-            "account_id": account_id,
-            "total_transactions": len(transactions),
-            "transactions": transactions,
-            "linked_suspects": suspects,
-        }
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=503, detail=_safe_detail(e)) from e
-
+from network_api import (router as network_router, get_accused_network, get_network_path, get_phone_network, get_financial_network)
+app.include_router(network_router)
 
 @app.get("/api/v1/analytics/burners")
 async def detect_burner_phones(threshold: Optional[int] = None, current_user: dict = Depends(get_current_user)):
@@ -1145,6 +928,7 @@ async def unified_enroll(
     file: UploadFile = File(...),
     current_user: dict = Depends(require_role("admin", "investigator")),
 ):
+    _require_state_ingest_scope(current_user)
     try:
         content = await file.read()
         
@@ -1285,10 +1069,13 @@ async def fingerprint_enroll(
     current_user: dict = Depends(require_role("supervisor", "admin")),
 ):
     """Enrol a fingerprint. Supervisor and admin only: a fingerprint is stronger identifying data than a face photo."""
+    jurisdiction = await asyncio.to_thread(_fp_fir_jurisdiction, fir_id)
+    scope = search_scope(current_user)
+    if scope is not None and jurisdiction != scope:
+        raise HTTPException(status_code=404, detail="FIR not found.")
     data = await file.read(_FP_MAX_IMAGE_BYTES + 1)
     _fp_check_image(data)
     try:
-        jurisdiction = await asyncio.to_thread(_fp_fir_jurisdiction, fir_id)
         enrolled, errors = await asyncio.to_thread(
             fingerprint_index.enroll_batch, [{"name": name, "fir_id": fir_id, "image": data, "jurisdiction": jurisdiction}])
     except NotImplementedError as exc:
@@ -1381,6 +1168,9 @@ async def fingerprint_bulk_enroll_zip(
                 name, fir_id = parsed
                 if fir_id not in jurisdictions:
                     jurisdictions[fir_id] = await asyncio.to_thread(_fp_fir_jurisdiction, fir_id)
+                scope = search_scope(current_user)
+                if scope is not None and jurisdictions[fir_id] != scope:
+                    raise HTTPException(status_code=404, detail="FIR not found.")
                 items.append({"name": name, "fir_id": fir_id, "image": data, "jurisdiction": jurisdictions[fir_id], "label": member.filename})
     except zipfile.BadZipFile as exc:
         raise HTTPException(status_code=400, detail="Not a valid ZIP file.") from exc

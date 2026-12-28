@@ -178,6 +178,21 @@ export function ingestDataset(file: File, caseId?: string, justification?: strin
   return request<Record<string, unknown>>("/api/v1/ingest", { method: "POST", body: form });
 }
 
+export function ocrCaseScan(file: File, caseId: string, language = "eng+hin+ben") {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("case_id", caseId);
+  form.append("language", language);
+  return request<Record<string, unknown>>("/api/v1/ingest/ocr", { method: "POST", body: form });
+}
+
+export function importCaseCsv(file: File, caseId: string, kind: "cdr" | "bank") {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("case_id", caseId);
+  return request<Record<string, unknown>>(`/api/v1/import/${kind}`, { method: "POST", body: form });
+}
+
 export function ingestVoice(audio: Blob, filename: string, language?: string) {
   const form = new FormData();
   form.append("file", audio, filename);

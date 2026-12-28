@@ -24,6 +24,8 @@ need a human to confirm.
 
 You need Docker (with Compose v2), Node.js 20.19+ or 22.12+, and about 6 GB of free RAM.
 
+Scanned FIR OCR and strict CDR/bank CSV import are described in [the import guide](docs/PHASE4_IMPORTS.md). See [pilot verification](docs/TESTING.md) for measured results and remaining blockers.
+
 ```bash
 git clone https://github.com/ShankarAdhikary/ARGUS.git
 cd ARGUS

@@ -16,6 +16,7 @@ from indic_text import canonical_name, detect_script, normalise_text_digits
 from text_extraction import ExtractedEntity, ExtractedRelationship, ExtractionResult, _regex_fallback
 
 _DEVANAGARI = re.compile(r"[ऀ-ॿ]")
+_BENGALI = re.compile(r"[\u0980-\u09ff]")
 # IndicNER labels -> ARGUS entity types. Anything else (dates, numbers, ...) is ignored.
 _LABELS = {"PER": "person", "PERSON": "person", "ORG": "organization", "LOC": "location", "LOCATION": "location", "GPE": "location"}
 
@@ -25,6 +26,10 @@ _lock = threading.Lock()
 
 def has_devanagari(text: str) -> bool:
     return bool(_DEVANAGARI.search(text))
+
+
+def has_indic_script(text: str) -> bool:
+    return bool(_DEVANAGARI.search(text) or _BENGALI.search(text))
 
 
 def is_enabled() -> bool:

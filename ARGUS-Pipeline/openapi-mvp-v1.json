@@ -5527,6 +5527,135 @@
         }
       }
     },
+    "/api/v1/ingest/ocr": {
+      "post": {
+        "tags": [
+          "ingestion"
+        ],
+        "summary": "Ocr Case Scan",
+        "description": "Extract text and source lines locally. The officer must review the result; this never queues graph ingestion.",
+        "operationId": "ocr_case_scan_api_v1_ingest_ocr_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_ocr_case_scan_api_v1_ingest_ocr_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/import/{kind}": {
+      "post": {
+        "tags": [
+          "ingestion"
+        ],
+        "summary": "Import Case Csv",
+        "description": "Validate every row before queuing. Imports are state-level until district record ownership is enforced.",
+        "operationId": "import_case_csv_api_v1_import__kind__post",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "cdr",
+                "bank"
+              ],
+              "type": "string",
+              "title": "Kind"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_import_case_csv_api_v1_import__kind__post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/evidence/ledger": {
       "get": {
         "tags": [
@@ -8534,6 +8663,36 @@
         ],
         "title": "Body_hunt_suspect_api_v1_biometric_hunt_post"
       },
+      "Body_import_case_csv_api_v1_import__kind__post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          },
+          "case_id": {
+            "type": "string",
+            "title": "Case Id"
+          },
+          "justification": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Justification"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "case_id"
+        ],
+        "title": "Body_import_case_csv_api_v1_import__kind__post"
+      },
       "Body_ingest_dataset_api_v1_ingest_post": {
         "properties": {
           "file": {
@@ -8617,6 +8776,41 @@
           "file"
         ],
         "title": "Body_ingest_voice_api_v1_ingest_voice_post"
+      },
+      "Body_ocr_case_scan_api_v1_ingest_ocr_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          },
+          "case_id": {
+            "type": "string",
+            "title": "Case Id"
+          },
+          "language": {
+            "type": "string",
+            "title": "Language",
+            "default": "eng+hin+ben"
+          },
+          "justification": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Justification"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "case_id"
+        ],
+        "title": "Body_ocr_case_scan_api_v1_ingest_ocr_post"
       },
       "Body_unified_enroll_api_v1_biometric_unified_enroll_post": {
         "properties": {

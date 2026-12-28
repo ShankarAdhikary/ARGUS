@@ -26,6 +26,7 @@ export default function NetworkExplorer() {
   const [query, setQuery] = useState(params.get("focus") ?? "");
   const [elements, setElements] = useState<GraphElements>({ nodes: [], edges: [] });
   const [selected, setSelected] = useState<string | null>(null);
+  const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
   const [showIndirect, setShowIndirect] = useState(true);
   const [ranking, setRanking] = useState<CentralityRow[]>([]);
   const [cases, setCases] = useState<CaseSummary[]>([]);
@@ -96,7 +97,9 @@ export default function NetworkExplorer() {
           if (!partnerId) return;
           const otherId = `financial_account:${partnerId}`;
           newNodes.push({ data: { id: otherId, label: String(partnerId), type: "financial_account" } });
-          newEdges.push({ data: { id: `${centerId}-t${i}`, source: centerId, target: otherId, label: `₹${t.amount ?? ""}`, direct: true } });
+          newEdges.push({ data: { id: `${centerId}-t${i}`, source: centerId, target: otherId, label: `₹${t.amount ?? ""}`, direct: true,
+            source_record_id: String(t.source_record_id ?? t.transaction_id ?? ""), source_file_id: typeof t.source_file_id === "string" ? t.source_file_id : null,
+            source_line: typeof t.source_line === "number" ? t.source_line : null, confidence: typeof t.confidence === "number" ? t.confidence : null } });
         });
       } else if (type === "phone" && Array.isArray((network as Record<string, unknown>).connections)) {
         ((network as Record<string, unknown>).connections as Array<Record<string, unknown>>).forEach((c, i) => {
@@ -104,13 +107,21 @@ export default function NetworkExplorer() {
           if (!connectedPhone) return;
           const otherId = `phone:${connectedPhone}`;
           newNodes.push({ data: { id: otherId, label: String(connectedPhone), type: "phone" } });
-          newEdges.push({ data: { id: `${centerId}-e${i}`, source: centerId, target: otherId, label: "called", direct: true } });
+          newEdges.push({ data: { id: `${centerId}-e${i}`, source: centerId, target: otherId, label: "called", direct: true,
+            source_record_id: typeof c.source_record_id === "string" ? c.source_record_id : null, source_file_id: typeof c.source_file_id === "string" ? c.source_file_id : null,
+            source_line: typeof c.source_line === "number" ? c.source_line : null, confidence: typeof c.confidence === "number" ? c.confidence : null } });
         });
       } else if (Array.isArray((network as Record<string, unknown>).linked_firs)) {
         ((network as Record<string, unknown>).linked_firs as string[]).forEach((firId, i) => {
           const otherId = `fir:${firId}`;
+          const sources = (network as Record<string, unknown>).linked_fir_sources as Record<string, Record<string, unknown>> | undefined;
+          const evidence = sources?.[firId];
           newNodes.push({ data: { id: otherId, label: String(firId), type: "fir" } });
-          newEdges.push({ data: { id: `${centerId}-e${i}`, source: centerId, target: otherId, label: "linked to", direct: true } });
+          newEdges.push({ data: { id: `${centerId}-e${i}`, source: centerId, target: otherId, label: "linked to", direct: true,
+            source_record_id: typeof evidence?.source_record_id === "string" ? evidence.source_record_id : firId,
+            source_file_id: typeof evidence?.source_file_id === "string" ? evidence.source_file_id : null,
+            source_line: typeof evidence?.source_line === "number" ? evidence.source_line : null,
+            confidence: typeof evidence?.confidence === "number" ? evidence.confidence : null } });
         });
         const phones = (network as Record<string, unknown>).phones;
         if (Array.isArray(phones)) {
@@ -170,6 +181,7 @@ export default function NetworkExplorer() {
   function clearGraph() {
     setElements({ nodes: [], edges: [] });
     setSelected(null);
+    setSelectedEdge(null);
     setPathStart(null);
     setStatus("");
   }
@@ -197,6 +209,7 @@ export default function NetworkExplorer() {
     : { nodes: elements.nodes, edges: elements.edges.filter((e) => e.data.direct) };
 
   const selectedRank = ranking.find((r) => selected?.endsWith(r.entity_value));
+  const edgeEvidence = elements.edges.find((edge) => edge.data.id === selectedEdge)?.data;
 
   return (
     <main>
@@ -284,9 +297,11 @@ export default function NetworkExplorer() {
               selectedId={selected}
               onNodeClick={(id) => {
                 setSelected(id);
+                setSelectedEdge(null);
                 if (!pathStart) setPathStart(id);
                 else if (pathStart === id) setPathStart(null);
               }}
+              onEdgeClick={(id) => setSelectedEdge(id)}
               onNodeDoubleClick={(id) => {
                 const [type, ...rest] = id.split(":");
                 void expand(rest.join(":"), type as EntityType);
@@ -311,6 +326,14 @@ export default function NetworkExplorer() {
 
         {/* RIGHT RAIL */}
         <aside className="card explorer-rail">
+          {edgeEvidence && <section aria-label="Link evidence" style={{ marginBottom: 20 }}>
+            <p className="section-label">Why this link exists</p>
+            <p>{edgeEvidence.label ?? "Graph relationship"}: {edgeEvidence.source} → {edgeEvidence.target}</p>
+            <p className="hint">Source record: {edgeEvidence.source_record_id || "unavailable"}</p>
+            <p className="hint">Source file: {edgeEvidence.source_file_id || "unavailable"}</p>
+            <p className="hint">Source line: {edgeEvidence.source_line ?? "unavailable"}</p>
+            <p className="hint">Confidence: {edgeEvidence.confidence == null ? "unscored; verify against source" : `${Math.round(edgeEvidence.confidence * 100)}%`}</p>
+          </section>}
           <p className="section-label">Selected node</p>
           {selected ? (
             <>

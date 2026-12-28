@@ -13,7 +13,7 @@ from indic_text import canonical_name, detect_script, extract_legal_sections, na
 pytestmark = pytest.mark.skipif(indic_text.sanscript is None, reason="indic-transliteration not installed")
 
 
-@pytest.mark.parametrize("variant", ["Ramesh", "Rameś", "रमेश", "RAMESH", "ramesh ", "Rameshh"])
+@pytest.mark.parametrize("variant", ["Ramesh", "Rameś", "रमेश", "রমেশ", "RAMESH", "ramesh ", "Rameshh"])
 def test_ramesh_variants_share_one_canonical_form(variant):
     assert canonical_name(variant) == "ramesh"
 
@@ -33,6 +33,22 @@ def test_detect_script():
     assert detect_script("रमेश") == "devanagari"
     assert detect_script("Ramesh") == "latin"
     assert detect_script("आरोपी Ramesh Kumar") == "mixed"
+    assert detect_script("রমেশ") == "bengali"
+    assert detect_script("Ramesh রমেশ") == "mixed"
+
+
+def test_bangla_digits_and_legal_sections():
+    assert [(s["section"], s["act"]) for s in extract_legal_sections("ধারা ৩৭৬ আইপিসি এবং ৭৮ বিএনএস")] == [("376", "IPC"), ("78", "BNS")]
+
+
+def test_bangla_regex_fallback_keeps_original_evidence(monkeypatch):
+    monkeypatch.setattr(text_extraction, "active_provider", lambda: None)
+    monkeypatch.setattr(indic_ner, "ENABLE_INDIC_NER", False)
+    result = text_extraction.extract_candidates("অভিযুক্ত: রমেশ কুমার, ফোন ৯৮৭৬৫৪৩২১০।")
+    person = next(e for e in result.entities if e.type == "person")
+    phone = next(e for e in result.entities if e.type == "phone")
+    assert person.value == "রমেশ কুমার" and person.canonical == "ramesh kumar"
+    assert phone.value == "9876543210" and phone.evidence == "৯৮৭৬৫৪৩২১০"
 
 
 @pytest.mark.parametrize(

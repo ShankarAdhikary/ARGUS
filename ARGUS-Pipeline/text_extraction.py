@@ -175,17 +175,20 @@ def _regex_fallback(text: str) -> ExtractionResult:
     relationships: list[ExtractedRelationship] = []
     seen: set[tuple[str, str]] = set()
 
-    def add_entity(entity_type: EntityType, value: str, confidence: float) -> None:
+    def add_entity(entity_type: EntityType, value: str, confidence: float, evidence: str | None = None) -> None:
         key = (entity_type, value)
         if key not in seen:
             seen.add(key)
-            entities.append(ExtractedEntity(type=entity_type, value=value, confidence=confidence, evidence=value))
+            entities.append(ExtractedEntity(type=entity_type, value=value, confidence=confidence, evidence=evidence or value))
 
-    for value in re.findall(r"\b(?:\+91[-\s]?)?[6-9]\d{9}\b", text):
-        add_entity("phone", value, 0.99)
+    from indic_text import normalise_text_digits
+    for match in re.finditer(r"\b(?:\+91[-\s]?)?[6-9]\d{9}\b", normalise_text_digits(text)):
+        add_entity("phone", match.group(0), 0.99, text[match.start():match.end()])
     for value in re.findall(r"\bFIR(?:[-/]\d+[A-Za-z0-9/-]*)+\b|\bFIR\s+\d+(?:[/\-]\d+)*\b|\bFIR\d+[A-Za-z0-9/-]*\b", text, flags=re.IGNORECASE):
         add_entity("fir", value, 0.99)
     for value in re.findall(r"(?:Accused|Suspect|Person)\s*[:\-]?\s*([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2})", text):
+        add_entity("person", value, 0.70)
+    for value in re.findall(r"(?:অভিযুক্ত|সন্দেহভাজন|ব্যক্তি)\s*[:\-]?\s*([\u0980-\u09ff]+(?:\s+[\u0980-\u09ff]+)?)", text):
         add_entity("person", value, 0.70)
     for value in re.findall(r"(?:at|near|in)\s+([A-Z][A-Za-z ]{2,40})(?:[,.]|\s+on\b)", text):
         add_entity("location", value.strip(), 0.55)
@@ -244,10 +247,10 @@ def _extract_candidates(text: str) -> ExtractionResult:
             # A demo must stay runnable even if the provider is down, but the
             # fallback used to be silent — log it so a degraded run is visible.
             print(f"[!] LLM extraction unavailable, trying fallbacks: {exc}")
-    # Hindi text: the regex fallback only understands Latin script, so try the Indic NER model if it is switched on.
-    from indic_ner import extract_indic, has_devanagari, is_enabled  # imported here: indic_ner imports this module
+    # Hindi and Bangla text: try the local Indic NER model when available.
+    from indic_ner import extract_indic, has_indic_script, is_enabled  # imported here: indic_ner imports this module
 
-    if is_enabled() and has_devanagari(text):
+    if is_enabled() and has_indic_script(text):
         try:
             return extract_indic(text)
         except RuntimeError as exc:

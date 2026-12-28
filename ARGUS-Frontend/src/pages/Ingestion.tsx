@@ -1,7 +1,7 @@
 import { ChangeEvent, FormEvent, useCallback, useEffect, useState } from "react";
 import PageHeader from "../components/PageHeader";
 import VoiceFir from "../components/VoiceFir";
-import { getJob, health, ingestDataset, ingestText, resolveCheck, resolveDecision } from "../lib/api";
+import { ApiError, getJob, health, importCaseCsv, ingestDataset, ingestText, ocrCaseScan, resolveCheck, resolveDecision } from "../lib/api";
 import type { ResolveCandidate } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import type { ApiRecord } from "../types";
@@ -14,6 +14,11 @@ export default function Ingestion() {
   const canIngest = user?.role !== "analyst";
   const [status, setStatus] = useState<{ status: string; dependencies: Record<string, boolean> } | null>(null);
   const [file, setFile] = useState<File | null>(null);
+  const [caseId, setCaseId] = useState("");
+  const [scanFile, setScanFile] = useState<File | null>(null);
+  const [scanLanguage, setScanLanguage] = useState("eng+hin+ben");
+  const [csvFile, setCsvFile] = useState<File | null>(null);
+  const [csvKind, setCsvKind] = useState<"cdr" | "bank">("cdr");
   const [sourceId, setSourceId] = useState("FIR-2026-001");
   const [text, setText] = useState("FIR-2026-001 states that Suspect Vikram Singh used mobile 9999988888 near Central Bus Terminal.");
   const [jobId, setJobId] = useState("");
@@ -43,7 +48,8 @@ export default function Ingestion() {
       const returnedJob = data.job_id;
       if (typeof returnedJob === "string") setJobId(returnedJob);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Request failed");
+      const rows = err instanceof ApiError && Array.isArray(err.detail?.errors) ? err.detail.errors as Array<{ line: number; error: string }> : [];
+      setError(`${err instanceof Error ? err.message : "Request failed"}${rows.length ? ` ${rows.map((r) => `Row ${r.line}: ${r.error}`).join("; ")}` : ""}`);
     } finally {
       setBusy(false);
     }
@@ -114,6 +120,36 @@ export default function Ingestion() {
       </div>
 
       <div className="grid">
+        <section className="card">
+          <span className="section-label">Case attachment</span>
+          <label>Case ID<input value={caseId} onChange={(event) => setCaseId(event.target.value)} placeholder="Existing case ID" /></label>
+          <p className="hint">Scans and CSV statements are attached to an accessible case. Review OCR against the original scan before using it.</p>
+        </section>
+        <section className="card">
+          <span className="section-label">Offline OCR</span>
+          <h2>Read a scanned FIR</h2>
+          <form onSubmit={(event) => { event.preventDefault(); if (scanFile && caseId) void run(() => ocrCaseScan(scanFile, caseId, scanLanguage)); }}>
+            <fieldset disabled={!canIngest || busy} className="bare-fieldset">
+              <input aria-label="FIR scan" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" onChange={(event) => setScanFile(event.target.files?.[0] ?? null)} />
+              <label>OCR language<select value={scanLanguage} onChange={(event) => setScanLanguage(event.target.value)}>
+                <option value="eng+hin+ben">English, Hindi and Bangla</option><option value="eng">English</option><option value="hin">Hindi</option><option value="ben">Bangla</option>
+              </select></label>
+              <button disabled={!scanFile || !caseId || busy}>Extract for review</button>
+            </fieldset>
+          </form>
+        </section>
+        <section className="card">
+          <span className="section-label">Statement import</span>
+          <h2>Import CDR or bank CSV</h2>
+          <form onSubmit={(event) => { event.preventDefault(); if (csvFile && caseId) void run(() => importCaseCsv(csvFile, caseId, csvKind)); }}>
+            <fieldset disabled={user?.role !== "admin" && user?.role !== "supervisor" || busy} className="bare-fieldset">
+              <input aria-label="CDR or bank CSV" type="file" accept=".csv,text/csv" onChange={(event) => setCsvFile(event.target.files?.[0] ?? null)} />
+              <label>Format<select value={csvKind} onChange={(event) => setCsvKind(event.target.value as "cdr" | "bank")}><option value="cdr">Call detail records</option><option value="bank">Bank transactions</option></select></label>
+              <button disabled={!csvFile || !caseId || busy}>Validate and queue</button>
+            </fieldset>
+          </form>
+          <p className="hint">State-level supervisor or admin only. The whole file is rejected if a row is invalid; errors include row numbers.</p>
+        </section>
         {/* Structured data */}
         <section className="card">
           <span className="section-label">01 · Structured data</span>
@@ -186,7 +222,11 @@ export default function Ingestion() {
       {result && (
         <section className="result" style={{ marginTop: 16 }}>
           <h3>Pipeline response</h3>
-          <pre>{JSON.stringify(result, null, 2)}</pre>
+          {Array.isArray(result.lines) ? <div>
+            <p className="hint">OCR is unverified. Compare each line with the stored scan before using its text.</p>
+            <ol>{(result.lines as Array<{ page: number; line: number; text: string; confidence: number }>).map((line) =>
+              <li key={`${line.page}-${line.line}`}>Page {line.page}, line {line.line} · OCR confidence {Math.round(line.confidence * 100)}%: {line.text}</li>)}</ol>
+          </div> : <pre>{JSON.stringify(result, null, 2)}</pre>}
         </section>
       )}
     </main>

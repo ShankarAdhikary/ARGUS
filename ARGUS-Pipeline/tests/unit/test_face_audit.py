@@ -174,8 +174,10 @@ def test_unified_enroll_and_bulk_enrolments_stamp_jurisdiction_and_audit(api):
     client, faces, main = api
     fields = {"fir_id": "FIR-9", "accused": "Ramesh Kumar", "mobile": "9876543210", "aadhaar": "x", "dob": "1990-01-01", "history": "h", "prison": "p"}
     r = client.post("/api/v1/biometric/unified-enroll", data=fields, files={"file": ("f.jpg", b"\xff\xd8\xffIMG", "image/jpeg")}, headers=_auth_headers("investigator"))
-    assert r.json()["status"] == "success" and faces.registry[-1]["jurisdiction"] == "Test" and faces.registry[-1]["fir_id"] == "FIR-9"
-    assert main.log_action.call_args.kwargs["action"] == "unified_enroll" and main.log_action.call_args.kwargs["extra"]["jurisdiction"] == "Test"
+    assert r.status_code == 403  # global FIR identifiers must not be written by a district token
+    r = client.post("/api/v1/biometric/unified-enroll", data=fields, files={"file": ("f.jpg", b"\xff\xd8\xffIMG", "image/jpeg")}, headers=_auth_headers("admin"))
+    assert r.json()["status"] == "success" and faces.registry[-1]["jurisdiction"] == "Unassigned" and faces.registry[-1]["fir_id"] == "FIR-9"
+    assert main.log_action.call_args.kwargs["action"] == "unified_enroll" and main.log_action.call_args.kwargs["extra"]["jurisdiction"] == "Unassigned"
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("a__x.jpg", b"\xff\xd8\xffA")

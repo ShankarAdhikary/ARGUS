@@ -165,6 +165,10 @@ export interface GraphEdge {
     target: string;
     label?: string;
     direct: boolean;
+    source_record_id?: string | null;
+    source_file_id?: string | null;
+    source_line?: number | null;
+    confidence?: number | null;
   };
 }
 

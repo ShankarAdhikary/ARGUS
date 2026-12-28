@@ -115,6 +115,9 @@ async def enroll(
         with platform_api._neo4j.session() as session:
             row = session.run("MATCH (f:FIR {id: $id}) RETURN f.jurisdiction AS j", id=fir_id).single()
         jurisdiction = row["j"] if row and row["j"] else UNASSIGNED
+        scope = platform_api.search_scope(current_user)
+        if scope is not None and jurisdiction != scope:
+            raise HTTPException(status_code=404, detail="FIR not found.")
         result = await asyncio.to_thread(idx.enroll, name, fir_id, audio, ref, suffix, jurisdiction)
     except voiceprint.LowQualityAudio as exc:
         raise _quality_error(exc) from exc

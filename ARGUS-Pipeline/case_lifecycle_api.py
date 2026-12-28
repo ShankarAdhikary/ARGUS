@@ -25,7 +25,7 @@ import inbox
 from audit import log_action
 from auth_security import get_current_user, oidc_enabled, require_role
 from db import get_cursor
-from platform_api import _assert_case_scope, _case_summary_row, _fetch_case_detail
+from platform_api import _assert_case_scope, _case_summary_row, _fetch_case_detail, search_scope
 
 logger = logging.getLogger("argus.lifecycle")
 router = APIRouter(prefix="/api/v1", tags=["case-management"])
@@ -276,7 +276,7 @@ async def officers(case_id: Optional[str] = Query(default=None), current_user: d
     """Who a supervisor can assign a case to. Empty (and flagged) when accounts are managed in the identity provider."""
     if oidc_enabled():
         return {"managed_externally": True, "officers": []}
-    jurisdiction = None
+    jurisdiction = search_scope(current_user)
     if case_id:
         detail = _fetch_case_detail(_uuid(case_id))
         _assert_case_scope(detail, current_user)
@@ -284,7 +284,7 @@ async def officers(case_id: Optional[str] = Query(default=None), current_user: d
     with get_cursor() as cur:
         cur.execute(
             "SELECT employee_id, full_name, role, jurisdiction FROM users WHERE active AND role IN ('investigator', 'supervisor') "
-            "AND (%s::text IS NULL OR role = 'supervisor' OR jurisdiction = %s) ORDER BY role DESC, full_name",
+            "AND (%s::text IS NULL OR jurisdiction = %s) ORDER BY role DESC, full_name",
             (jurisdiction, jurisdiction),
         )
         rows = cur.fetchall()

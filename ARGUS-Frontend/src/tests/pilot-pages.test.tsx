@@ -23,8 +23,10 @@ vi.mock("../lib/api", () => ({
   mergeQueue: vi.fn(), decideMerge: vi.fn(),
 }));
 vi.mock("../components/NetworkGraph", () => ({
-  default: ({ elements }: { elements: { nodes: unknown[]; edges: unknown[] } }) =>
-    <div data-testid="network-graph">{elements.nodes.length} nodes, {elements.edges.length} edges</div>,
+  default: ({ elements, onEdgeClick }: { elements: { nodes: unknown[]; edges: Array<{ data: { id: string } }> }; onEdgeClick?: (id: string) => void }) =>
+    <div data-testid="network-graph">{elements.nodes.length} nodes, {elements.edges.length} edges
+      {elements.edges.map((edge) => <button key={edge.data.id} onClick={() => onEdgeClick?.(edge.data.id)}>Inspect {edge.data.id}</button>)}
+    </div>,
 }));
 vi.mock("../components/SightingForm", () => ({ default: () => <div /> }));
 
@@ -68,6 +70,19 @@ describe("pilot page flows", () => {
     page(<NetworkExplorer />, "/network?focus=Synthetic%20Person&type=person");
     await waitFor(() => expect(networkAccused).toHaveBeenCalled());
     expect(await screen.findByText("3 nodes, 2 edges")).toBeTruthy();
+  });
+
+  it("network explorer exposes recorded source line for a link without inventing confidence", async () => {
+    auth.value = { ...auth.value, user: { full_name: "Synthetic Officer", role: "investigator" } };
+    vi.mocked(listCases).mockResolvedValue([]);
+    vi.mocked(centrality).mockResolvedValue([]);
+    vi.mocked(networkAccused).mockResolvedValue({ linked_firs: ["SYN-001"], phones: [], linked_fir_sources: {
+      "SYN-001": { source_record_id: "SYN-001", source_file_id: "raw/synthetic.json", source_line: 4, confidence: null },
+    } } as never);
+    page(<NetworkExplorer />, "/network?focus=Synthetic%20Person&type=person");
+    fireEvent.click(await screen.findByRole("button", { name: /Inspect person:Synthetic Person-e0/ }));
+    expect(screen.getByText("Source line: 4")).toBeTruthy();
+    expect(screen.getByText(/Confidence: unscored/)).toBeTruthy();
   });
 
   it("merge approval is available to a supervisor and records the selected request", async () => {

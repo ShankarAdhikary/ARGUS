@@ -70,7 +70,8 @@ FOREACH (_ IN CASE WHEN h IS NULL THEN [] ELSE [1] END |
 WITH DISTINCT a
 MERGE (b:FinancialAccount {id: $counterparty})
 MERGE (a)-[t:TRANSACTED_WITH {transaction_id: $transaction_id}]->(b)
-SET t.amount = $amount, t.currency = $currency, t.timestamp = $timestamp, t.direction = $direction, t.source_record_id = $transaction_id
+SET t.amount = $amount, t.currency = $currency, t.timestamp = $timestamp, t.direction = $direction, t.source_record_id = $transaction_id,
+    t.source_file_id = coalesce($source_file_id, t.source_file_id), t.source_line = coalesce($source_line, t.source_line)
 """
 
 
@@ -151,6 +152,8 @@ def process_queue():
                             MERGE (f:FIR {id: $fir_id})
                             MERGE (s)-[link:LINKED_TO_FIR]->(f)
                             SET f.date = $date, f.jurisdiction = $jurisdiction, link.date = $date, link.source_record_id = $fir_id,
+                                link.source_file_id = coalesce($source_file_id, link.source_file_id),
+                                link.source_line = coalesce($source_line, link.source_line),
                                 s.canonical = $canonical, f.station = $station, f.ws_text = $ws_text,
                                 f.lat = $lat, f.lon = $lon, f.geo_level = $geo_level
                             // Without this the suspect/FIR records and the call
@@ -172,6 +175,8 @@ def process_queue():
                             mobile=mobile,
                             date=record.get("date"),
                             jurisdiction=record["jurisdiction"],
+                            source_file_id=event.get("source_file_id"),
+                            source_line=record.get("source_line"),
                         )
                         # IPC/BNS charges and (hashed) victims from this FIR.
                         write_legal_layer(session, legal_record, accused)
@@ -208,14 +213,18 @@ def process_queue():
                             MERGE (c:Phone {id: $caller})
                             MERGE (r:Phone {id: $receiver})
                             MERGE (c)-[call:CALLED {call_id: $call_id}]->(r)
-                            ON CREATE SET call.timestamp = $timestamp, call.duration = $duration,
-                                call.date = $timestamp, call.source_record_id = $call_id
+                            SET call.timestamp = $timestamp, call.duration = $duration,
+                                call.date = $timestamp, call.source_record_id = $call_id,
+                                call.source_file_id = coalesce($source_file_id, call.source_file_id),
+                                call.source_line = coalesce($source_line, call.source_line)
                             """,
                             caller=record.get("caller"),
                             receiver=record.get("receiver"),
                             call_id=record.get("call_id"),
                             timestamp=record.get("timestamp"),
-                            duration=record.get("duration_sec")
+                            duration=record.get("duration_sec"),
+                            source_file_id=event.get("source_file_id"),
+                            source_line=record.get("source_line"),
                         )
                     touched_entities.extend([record.get("caller"), record.get("receiver")])
                 try:
@@ -242,6 +251,8 @@ def process_queue():
                             timestamp=record.get("timestamp"),
                             direction=record.get("direction", "outgoing"),
                             holder=(record.get("holder_name") or "").strip() or None,
+                            source_file_id=event.get("source_file_id"),
+                            source_line=record.get("source_line"),
                         )
                     touched_entities.extend([account_id, counterparty])
                 try:

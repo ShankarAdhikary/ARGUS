@@ -30,11 +30,12 @@ interface Props {
   elements: GraphElements;
   height?: number;
   onNodeClick?: (id: string) => void;
+  onEdgeClick?: (id: string) => void;
   onNodeDoubleClick?: (id: string) => void;
   selectedId?: string | null;
 }
 
-export default function NetworkGraph({ elements, height = 460, onNodeClick, onNodeDoubleClick, selectedId }: Props) {
+export default function NetworkGraph({ elements, height = 460, onNodeClick, onEdgeClick, onNodeDoubleClick, selectedId }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const cyRef = useRef<Core | null>(null);
   const [tooltip, setTooltip] = useState<{ label: string; type: string; x: number; y: number } | null>(null);
@@ -215,6 +216,7 @@ export default function NetworkGraph({ elements, height = 460, onNodeClick, onNo
       connected.connectedNodes().removeClass("dimmed");
       if (onNodeClick) onNodeClick(node.id());
     });
+    cy.on("tap", "edge", (evt) => onEdgeClick?.((evt.target as EdgeSingular).id()));
 
     // Tap on background → reset
     cy.on("tap", (evt) => {

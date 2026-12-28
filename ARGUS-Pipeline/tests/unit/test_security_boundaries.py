@@ -72,3 +72,33 @@ def test_district_bulk_ingestion_is_refused_before_file_processing():
         main._require_state_ingest_scope({"role": "supervisor", "jurisdiction": "Central District"})
     assert denied.value.status_code == 403
     main._require_state_ingest_scope({"role": "admin", "jurisdiction": "State HQ"})
+
+
+def test_fingerprint_enrolment_cannot_attach_to_foreign_fir(monkeypatch):
+    monkeypatch.setattr(main, "_fp_fir_jurisdiction", lambda fir_id: "Harbor Division")
+
+    class UnreadFile:
+        async def read(self, _limit):
+            raise AssertionError("Foreign FIR must be rejected before reading the image")
+
+    with pytest.raises(HTTPException) as denied:
+        asyncio.run(main.fingerprint_enroll(name="Synthetic Person", fir_id="SYNTH-FIR",
+                                            file=UnreadFile(), current_user={"role": "supervisor", "jurisdiction": "Central District"}))
+    assert denied.value.status_code == 404
+
+
+def test_officer_directory_query_is_limited_to_the_supervisors_district(monkeypatch):
+    import case_lifecycle_api
+
+    monkeypatch.setattr(case_lifecycle_api, "oidc_enabled", lambda: False)
+    cursor = MagicMock()
+    cursor.fetchall.return_value = []
+    context = MagicMock()
+    context.__enter__.return_value = cursor
+    monkeypatch.setattr(case_lifecycle_api, "get_cursor", lambda: context)
+    result = asyncio.run(case_lifecycle_api.officers(case_id=None,
+                         current_user={"role": "supervisor", "jurisdiction": "Central District"}))
+    assert result["officers"] == []
+    sql, params = cursor.execute.call_args.args
+    assert "role = 'supervisor' OR" not in sql
+    assert params == ("Central District", "Central District")
