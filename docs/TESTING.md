@@ -18,11 +18,12 @@ services; live checks require a disposable Compose stack.
 
 ## Phase 3 pilot verification
 
-CI now has a disposable Compose integration job that starts real Postgres/PostGIS, Neo4j, Elasticsearch, Redis and MinIO (with Vault), seeds synthetic records, then runs **all** `tests/integration` modules. It cleans its project volumes afterward. The expanded local isolated-stack suite passed **52 tests**. The CI job has not yet produced a GitHub Actions run in this workspace.
+CI now has a disposable Compose integration job that starts real Postgres/PostGIS, Neo4j, Elasticsearch, Redis and MinIO (with Vault), seeds synthetic records, then runs **all** `tests/integration` modules. It cleans its project volumes afterward. The expanded local isolated-stack suite passed **58 tests**. The CI job has not yet produced a GitHub Actions run in this workspace.
 
 Local unit tests cover login lockout and police-mode fail-closed behavior, upload length without a `Content-Length` header, and SQL, Cypher and Elasticsearch query binding. The frontend build now runs component tests for login, search, network exploration and supervisor merge approval.
 
 The route inventory test checks that every `/api/v1` operation declares authentication or appears in the reviewed public allowlist. Live district tests cover case routes, search, graph, administration, analytics and ingestion job ownership. These checks do **not** yet prove district isolation for every parameter combination of every endpoint. Complete that review before a police pilot.
+Bulk dataset and graph text ingestion require state or national scope because their record IDs are global. District uploads need collision-safe record ownership checks before those APIs can be enabled for district officers.
 
 For load timing, run [`benchmark_fir_scale.py`](../ARGUS-Pipeline/scripts/benchmark_fir_scale.py) inside a **disposable** seeded API/worker stack with `httpx2` installed. It ingests synthetic batches through the API and worker, verifies Elasticsearch and Neo4j counts, then writes p50/p95 search and graph latency plus ingestion throughput. Local measurements (20 timing samples per search and graph cell):
 

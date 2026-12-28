@@ -42,6 +42,8 @@ async def holders(account_id: str, current_user: dict = Depends(get_current_user
 @router.post("/link")
 async def link(payload: AccountLink, current_user: dict = Depends(require_role("supervisor"))):
     """Record that a suspect holds an account (supervisor). Both must exist; the link is marked as manual with who made it."""
+    if search_scope(current_user) is not None:
+        raise HTTPException(status_code=403, detail="State-level scope is required for manual account links.")
     with _neo4j.session() as session:
         row = session.run(
             """
@@ -60,6 +62,8 @@ async def link(payload: AccountLink, current_user: dict = Depends(require_role("
 
 @router.post("/unlink")
 async def unlink(payload: AccountLink, current_user: dict = Depends(require_role("supervisor"))):
+    if search_scope(current_user) is not None:
+        raise HTTPException(status_code=403, detail="State-level scope is required for manual account links.")
     with _neo4j.session() as session:
         deleted = session.run(
             "MATCH (:Suspect {id: $s})-[l:HOLDS_ACCOUNT]->(:FinancialAccount {id: $a}) DELETE l RETURN count(*) AS n",

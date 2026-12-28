@@ -62,6 +62,13 @@ def test_dataset_upload_limit_is_enforced_without_content_length(monkeypatch):
 
     with pytest.raises(HTTPException) as error:
         asyncio.run(main.ingest_dataset(file=SyntheticUpload(), case_id=None, justification=None,
-                                        current_user={"full_name": "Synthetic Officer", "role": "investigator"}))
+                                        current_user={"full_name": "Synthetic Officer", "role": "admin", "jurisdiction": "State HQ"}))
     assert error.value.status_code == 413
     assert seen == [9]
+
+
+def test_district_bulk_ingestion_is_refused_before_file_processing():
+    with pytest.raises(HTTPException) as denied:
+        main._require_state_ingest_scope({"role": "supervisor", "jurisdiction": "Central District"})
+    assert denied.value.status_code == 403
+    main._require_state_ingest_scope({"role": "admin", "jurisdiction": "State HQ"})

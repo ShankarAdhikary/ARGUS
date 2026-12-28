@@ -64,7 +64,7 @@ from indic_text import canonical_name, extract_legal_sections, name_aliases
 from text_extraction import extract_candidates
 from db import init_db
 from face_index import FaceIndex
-from jurisdictions import UNASSIGNED, jurisdiction_for_station
+from jurisdictions import UNASSIGNED
 from platform_api import router as platform_router, check_and_fire_alerts, log_action, burner_cutoff, search_scope
 from legal_api import router as legal_router
 from wsrs_api import router as wsrs_router
@@ -296,6 +296,13 @@ def _timestamp() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
+def _require_state_ingest_scope(current_user: dict) -> None:
+    # Dataset IDs are global in Elasticsearch and Neo4j. District uploads could overwrite a foreign FIR with the same ID,
+    # so bulk ingestion stays with explicitly state/national scoped users until record-level collision checks exist.
+    if not may_cross_jurisdiction(current_user):
+        raise HTTPException(status_code=403, detail="State-level scope is required for dataset ingestion.")
+
+
 @app.get("/health")
 async def health_check():
     """Reports which local MVP dependencies are reachable."""
@@ -337,6 +344,7 @@ async def ingest_dataset(
     current_user: dict = Depends(require_role("admin", "investigator", "supervisor")),
 ):
     try:
+        _require_state_ingest_scope(current_user)
         if case_id:  # evidence attached to a case: the uploader must be allowed to see that case
             await asyncio.to_thread(_authorize_case, case_id, justification, current_user)
         file_bytes = await file.read(MAX_REQUEST_BYTES + 1)
@@ -523,6 +531,7 @@ async def ingest_text(
     current_user: dict = Depends(require_role("admin", "investigator", "supervisor")),
 ):
     """Extract validated candidate entities from unstructured text and queue them for graph ingestion."""
+    _require_state_ingest_scope(current_user)
     try:
         extraction = await asyncio.to_thread(extract_candidates, payload.text)
         legal_sections = extract_legal_sections(payload.text)

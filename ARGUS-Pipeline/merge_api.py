@@ -20,7 +20,7 @@ import inbox
 from audit import log_action
 from auth_security import require_role
 from db import get_cursor
-from platform_api import _neo4j
+from platform_api import _neo4j, search_scope
 
 logger = logging.getLogger("argus.merge")
 router = APIRouter(prefix="/api/v1/merge-requests", tags=["merge"])
@@ -123,6 +123,10 @@ async def list_queue(status: str = Query(default="pending_approval"), limit: int
     if status != "all":
         sql += " WHERE m.status = %s"
         params.append(status)
+    scope = search_scope(current_user)
+    if scope is not None:
+        sql += (" AND" if params else " WHERE") + " c.jurisdiction = %s"
+        params.append(scope)
     sql += " ORDER BY m.created_at DESC LIMIT %s"
     params.append(limit)
     with get_cursor() as cur:
@@ -144,15 +148,19 @@ async def my_proposals(current_user: dict = Depends(require_role("investigator",
     with get_cursor() as cur:
         cur.execute(
             "SELECT m.*, c.title, c.fir_number, c.jurisdiction FROM merge_requests m JOIN cases c ON c.case_id = m.case_id "
-            "WHERE m.created_by_id = %s OR (m.created_by_id IS NULL AND m.created_by = %s) ORDER BY m.created_at DESC LIMIT 100",
-            (str(current_user["user_id"]), current_user["full_name"]),
+            "WHERE (m.created_by_id = %s OR (m.created_by_id IS NULL AND m.created_by = %s)) "
+            "AND (%s IS NULL OR c.jurisdiction = %s) ORDER BY m.created_at DESC LIMIT 100",
+            (str(current_user["user_id"]), current_user["full_name"], search_scope(current_user), search_scope(current_user)),
         )
         return [_public(r) for r in cur.fetchall()]
 
 
-def _lock(cur, merge_id: str) -> dict:
+def _lock(cur, merge_id: str, current_user: dict) -> dict:
+    scope = search_scope(current_user)
     cur.execute(
-        "SELECT m.* FROM merge_requests m WHERE m.merge_id = %s FOR UPDATE OF m", (merge_id,),
+        "SELECT m.* FROM merge_requests m JOIN cases c ON c.case_id = m.case_id "
+        "WHERE m.merge_id = %s AND (%s IS NULL OR c.jurisdiction = %s) FOR UPDATE OF m",
+        (merge_id, scope, scope),
     )
     row = cur.fetchone()
     if not row:
@@ -164,7 +172,7 @@ def _lock(cur, merge_id: str) -> dict:
 async def approve(merge_id: str, payload: OptionalNote = OptionalNote(), current_user: dict = Depends(require_role(*DECIDERS))):
     merge_id = _uuid(merge_id)
     with get_cursor(commit=True) as cur:
-        row = _lock(cur, merge_id)
+        row = _lock(cur, merge_id, current_user)
         if row["status"] != "pending_approval":
             raise HTTPException(status_code=409, detail=f"This proposal is already {row['status'].replace('_', ' ')}.")
         if _is_proposer(row, current_user):
@@ -211,7 +219,7 @@ async def approve(merge_id: str, payload: OptionalNote = OptionalNote(), current
 async def reject(merge_id: str, payload: RequiredNote, current_user: dict = Depends(require_role(*DECIDERS))):
     merge_id = _uuid(merge_id)
     with get_cursor(commit=True) as cur:
-        row = _lock(cur, merge_id)
+        row = _lock(cur, merge_id, current_user)
         if row["status"] != "pending_approval":
             raise HTTPException(status_code=409, detail=f"This proposal is already {row['status'].replace('_', ' ')}.")
         if _is_proposer(row, current_user):
@@ -232,7 +240,7 @@ async def revert(merge_id: str, payload: RequiredNote, current_user: dict = Depe
     """Undo an approved merge: removes exactly the ALIAS_OF edge that approval created (never one made another way)."""
     merge_id = _uuid(merge_id)
     with get_cursor(commit=True) as cur:
-        row = _lock(cur, merge_id)
+        row = _lock(cur, merge_id, current_user)
         if row["status"] != "approved":
             raise HTTPException(status_code=409, detail="Only an approved merge can be reverted.")
         with _neo4j.session() as session:

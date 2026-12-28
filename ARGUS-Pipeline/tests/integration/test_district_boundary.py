@@ -113,7 +113,8 @@ def test_district_supervisor_cannot_read_foreign_case_access_log(cases):
     assert denied.status_code in (403, 404), denied.text
 
 
-@pytest.mark.parametrize("path", ["/api/v1/analytics/centrality", "/api/v1/analytics/communities"])
+@pytest.mark.parametrize("path", ["/api/v1/analytics/centrality", "/api/v1/analytics/communities",
+                                  "/api/v1/analytics/risk-forecast?jurisdiction=Harbor%20Division"])
 def test_graph_wide_analytics_require_state_scope(cases, path):
     client, central, _, _, _, _ = cases
     response = client.get(path, headers=central)
@@ -145,3 +146,36 @@ def test_foreign_ingestion_job_is_hidden(cases):
         assert retry.status_code == 404, retry.text
     finally:
         redis_client.delete(key)
+
+
+@pytest.mark.parametrize("path", ["/api/v1/accounts/link", "/api/v1/accounts/unlink"])
+def test_district_supervisor_cannot_change_graph_wide_account_links(cases, path):
+    client, _, _, _, _, _ = cases
+    response = client.post(path, headers=_headers("Central District", "supervisor"),
+                           json={"account_id": "SYNTHETIC-ACCOUNT", "suspect_id": "Synthetic Person"})
+    assert response.status_code == 403, response.text
+
+
+def test_district_supervisor_merge_queue_is_scoped(cases):
+    client, _, _, _, _, _ = cases
+    response = client.get("/api/v1/merge-requests", params={"status": "all"},
+                          headers=_headers("Central District", "supervisor"))
+    assert response.status_code == 200, response.text
+    assert all(row["case_jurisdiction"] == "Central District" for row in response.json())
+
+
+def test_dashboard_counts_are_limited_to_district(cases):
+    client, _, harbor, national, _, _ = cases
+    scoped = client.get("/api/v1/dashboard/summary", headers=harbor)
+    full = client.get("/api/v1/dashboard/summary", headers=national)
+    assert scoped.status_code == full.status_code == 200
+    own, all_data = scoped.json(), full.json()
+    assert 0 < own["firs"] < all_data["firs"]
+    assert all(0 <= own[key] <= all_data[key] for key in own)
+
+
+def test_district_user_cannot_bulk_ingest_global_record_ids(cases):
+    client, central, _, _, _, _ = cases
+    response = client.post("/api/v1/ingest", headers=central,
+                           files={"file": ("synthetic_fir.json", b"[]", "application/json")})
+    assert response.status_code == 403, response.text

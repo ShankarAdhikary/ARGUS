@@ -62,6 +62,7 @@ async def wsrs_leaderboard(
                 MATCH (s:Suspect) WHERE s.wsrs_score IS NOT NULL AND ($tier IS NULL OR s.wsrs_tier = $tier)
                   AND ($scope IS NULL OR EXISTS { (s)-[:LINKED_TO_FIR]->(:FIR {jurisdiction: $scope}) })
                 OPTIONAL MATCH (s)-[:LINKED_TO_FIR]->(f:FIR)
+                WHERE $scope IS NULL OR f.jurisdiction = $scope
                 WITH s, count(DISTINCT f) AS fir_count, collect(DISTINCT f.jurisdiction) AS jurisdictions
                 RETURN s.id AS suspect, s.wsrs_score AS score, s.wsrs_tier AS tier, s.wsrs_breakdown AS breakdown,
                        s.wsrs_updated AS updated, fir_count, jurisdictions

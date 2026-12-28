@@ -148,6 +148,8 @@ async def risk_forecast(
 
     Analyst and above only: the answer names other jurisdictions, which jurisdiction-scoped officers must not see.
     """
+    if platform_api.search_scope(current_user) is not None:
+        raise HTTPException(status_code=403, detail="State-level scope is required for cross-jurisdiction analytics.")
     try:
         result = await run_in_threadpool(_forecast, jurisdiction, decay, 5)
     except Exception as exc:

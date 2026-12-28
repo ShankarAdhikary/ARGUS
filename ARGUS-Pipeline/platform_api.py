@@ -1763,14 +1763,36 @@ async def pattern_feedback(pattern_id: str, payload: PatternFeedbackRequest, cur
 # Dashboard summary
 # ---------------------------------------------------------------------------
 
-_summary_cache: dict = {"at": 0.0, "data": None}
+_summary_cache: dict = {}
 _SUMMARY_TTL = float(os.getenv("SUMMARY_CACHE_SECONDS", "60"))
 
 
-def _compute_summary() -> dict:
+def _compute_summary(scope: Optional[str] = None) -> dict:
     with _neo4j.session() as session:
-        labels = {r["l"]: r["c"] for r in session.run("MATCH (n) RETURN labels(n)[0] AS l, count(*) AS c")}
-        rels = {r["t"]: r["c"] for r in session.run("MATCH ()-[r]->() RETURN type(r) AS t, count(*) AS c")}
+        if scope is None:
+            labels = {r["l"]: r["c"] for r in session.run("MATCH (n) RETURN labels(n)[0] AS l, count(*) AS c")}
+            rels = {r["t"]: r["c"] for r in session.run("MATCH ()-[r]->() RETURN type(r) AS t, count(*) AS c")}
+        else:
+            def count(query: str) -> int:
+                return session.run(query, scope=scope).single()["n"]
+
+            suspect_scope = "EXISTS { (s)-[:LINKED_TO_FIR]->(:FIR {jurisdiction: $scope}) }"
+            phone_scope = f"EXISTS {{ MATCH (s:Suspect)-[:USES_PHONE]->(p) WHERE {suspect_scope} }}"
+            account_scope = f"EXISTS {{ MATCH (s:Suspect)-[:HOLDS_ACCOUNT]->(a) WHERE {suspect_scope} }}"
+            labels = {
+                "FIR": count("MATCH (f:FIR {jurisdiction: $scope}) RETURN count(f) AS n"),
+                "Suspect": count(f"MATCH (s:Suspect) WHERE {suspect_scope} RETURN count(s) AS n"),
+                "Phone": count(f"MATCH (p:Phone) WHERE {phone_scope} RETURN count(p) AS n"),
+                "FinancialAccount": count(f"MATCH (a:FinancialAccount) WHERE {account_scope} RETURN count(a) AS n"),
+            }
+            rels = {
+                "CALLED": count(f"MATCH (p:Phone)-[r:CALLED]->(q:Phone) WHERE {phone_scope} AND "
+                                f"EXISTS {{ MATCH (s:Suspect)-[:USES_PHONE]->(q) WHERE {suspect_scope} }} RETURN count(r) AS n"),
+                "TRANSACTED_WITH": count(f"MATCH (a:FinancialAccount)-[r:TRANSACTED_WITH]->(b:FinancialAccount) "
+                                         f"WHERE {account_scope} AND EXISTS {{ MATCH (s:Suspect)-[:HOLDS_ACCOUNT]->(b) "
+                                         f"WHERE {suspect_scope} }} RETURN count(r) AS n"),
+                "SEEN_AT": count(f"MATCH (s:Suspect)-[r:SEEN_AT]->(:Camera) WHERE {suspect_scope} RETURN count(r) AS n"),
+            }
     return {
         "firs": labels.get("FIR", 0),
         "suspects": labels.get("Suspect", 0),
@@ -1785,9 +1807,12 @@ def _compute_summary() -> dict:
 @router.get("/dashboard/summary")
 async def dashboard_summary(current_user: dict = Depends(get_current_user)):
     """Real dataset counts for the dashboard (cached briefly; the graph scan is not free)."""
-    if _summary_cache["data"] is None or time.monotonic() - _summary_cache["at"] > _SUMMARY_TTL:
-        _summary_cache.update(at=time.monotonic(), data=await run_in_threadpool(_compute_summary))
-    return _summary_cache["data"]
+    scope = search_scope(current_user)
+    cached = _summary_cache.get(scope)
+    if cached is None or time.monotonic() - cached["at"] > _SUMMARY_TTL:
+        cached = {"at": time.monotonic(), "data": await run_in_threadpool(_compute_summary, scope)}
+        _summary_cache[scope] = cached
+    return cached["data"]
 
 
 # ---------------------------------------------------------------------------
