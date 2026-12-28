@@ -1,13 +1,17 @@
 """Pilot mode must keep case extraction offline and reject published credentials."""
 
 import socket
+import asyncio
+from unittest.mock import MagicMock
 
 import pytest
+from fastapi import HTTPException
 
 import config
 import demo_guard
 import delivery
 import text_extraction
+import platform_api
 from indic_text import extract_legal_sections
 
 
@@ -58,3 +62,19 @@ def test_police_mode_blocks_notification_delivery(monkeypatch):
         delivery.send_email("synthetic@example", "test", "test")
     with pytest.raises(RuntimeError, match="police mode"):
         delivery.send_sms("0000000000", "test")
+
+
+def test_police_mode_login_fails_closed_if_lockout_store_is_unavailable(monkeypatch):
+    monkeypatch.setattr(config, "POLICE_MODE", True)
+    monkeypatch.setattr(platform_api, "_login_redis", MagicMock(get=MagicMock(side_effect=ConnectionError("synthetic outage"))))
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(platform_api.login(platform_api.LoginRequest(employee_id="synthetic-user", password="wrong")))
+    assert error.value.status_code == 503
+
+
+def test_login_lockout_stops_password_checks(monkeypatch):
+    monkeypatch.setattr(platform_api, "_login_redis", MagicMock(get=MagicMock(return_value=str(config.LOGIN_MAX_FAILURES))))
+    monkeypatch.setattr(platform_api, "log_action", MagicMock())
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(platform_api.login(platform_api.LoginRequest(employee_id="synthetic-user", password="wrong")))
+    assert error.value.status_code == 429

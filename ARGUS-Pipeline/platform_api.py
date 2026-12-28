@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field, field_validator
 from rapidfuzz import fuzz
 
 import account_policy
+import config
 import case_events
 import inbox
 import revocation
@@ -32,7 +33,7 @@ from indic_text import canonical_name
 from resolve_scoring import score_name_candidate
 from scoping import SUSPECT_IN_SCOPE, node_in_scope
 from wsrs import WS_NETWORKS, WS_TERMS
-from request_context import CROSS_JURISDICTION_ROLES
+from request_context import may_cross_jurisdiction
 from auth_security import (
     create_access_token,
     create_case_share_token,
@@ -127,11 +128,13 @@ async def auth_config():
 @router.post("/auth/login")
 async def login(payload: LoginRequest):
     _local_auth_only()
-    # Brute-force protection. If Redis is unreachable we fail open (availability) but still audit.
+    # Brute-force protection. Police mode fails closed if Redis cannot enforce the limit.
     key = _lockout_key(payload.employee_id)
     try:
         failures = int(_login_redis.get(key) or 0)
-    except Exception:
+    except Exception as exc:
+        if config.POLICE_MODE:
+            raise HTTPException(status_code=503, detail="Sign-in temporarily unavailable.") from exc
         failures = 0
     if failures >= LOGIN_MAX_FAILURES:
         log_action({"full_name": payload.employee_id, "role": "anonymous"}, action="login_locked_out", resource="auth")
@@ -143,8 +146,9 @@ async def login(payload: LoginRequest):
         try:
             if _login_redis.incr(key) == 1:
                 _login_redis.expire(key, LOGIN_LOCKOUT_SECONDS)
-        except Exception:
-            pass
+        except Exception as exc:
+            if config.POLICE_MODE:
+                raise HTTPException(status_code=503, detail="Sign-in temporarily unavailable.") from exc
         log_action({"full_name": payload.employee_id, "role": "anonymous"}, action="login_failed", resource="auth")
         raise HTTPException(status_code=401, detail="Invalid employee ID or password.")
     try:
@@ -527,13 +531,13 @@ def search_scope(current_user: dict) -> Optional[str]:
 
     Uses the same role split as case access, so an officer sees the same slice of the system everywhere.
     """
-    if current_user["role"] in CROSS_JURISDICTION_ROLES:
+    if may_cross_jurisdiction(current_user):
         return None
     return current_user["jurisdiction"]
 
 
 def _assert_case_scope(detail: dict, current_user: dict) -> None:
-    if current_user["role"] in CROSS_JURISDICTION_ROLES or detail["jurisdiction"] == current_user["jurisdiction"]:
+    if may_cross_jurisdiction(current_user) or detail["jurisdiction"] == current_user["jurisdiction"]:
         return
     log_action(current_user, action="denied_out_of_jurisdiction", resource=f"case:{detail['case_id']}")
     raise HTTPException(status_code=403, detail="This case belongs to another jurisdiction.")
@@ -549,7 +553,7 @@ async def list_cases(
     current_user: dict = Depends(get_current_user),
 ):
     where, params = [], []
-    if current_user["role"] not in CROSS_JURISDICTION_ROLES:
+    if not may_cross_jurisdiction(current_user):
         where.append("jurisdiction = %s"); params.append(current_user["jurisdiction"])
     if status:
         where.append("status = %s"); params.append(status)
@@ -574,7 +578,7 @@ async def list_cases(
 
 @router.post("/cases")
 async def create_case(payload: CaseCreateRequest, current_user: dict = Depends(get_current_user)):
-    if current_user["role"] not in CROSS_JURISDICTION_ROLES and payload.jurisdiction != current_user["jurisdiction"]:
+    if not may_cross_jurisdiction(current_user) and payload.jurisdiction != current_user["jurisdiction"]:
         raise HTTPException(status_code=403, detail="You can only open cases in your own jurisdiction.")
     # An investigator who opens a case owns it from the start (it shows under "Assigned to me" and in their day view, and its deadlines remind them).
     # A supervisor opening a case for the team leaves it unassigned, to be given to someone.
@@ -694,6 +698,7 @@ async def create_case_share(case_id: str, payload: CaseShareRequest = CaseShareR
 async def check_case_share(case_id: str, token: str = Query(min_length=1, max_length=2000), current_user: dict = Depends(get_current_user)):
     """Validate a share ticket for the signed-in officer opening the link. Returns provenance only; the case itself is still
     fetched through GET /cases/{id}, which applies every normal check."""
+    _assert_case_scope(_fetch_case_detail(case_id), current_user)
     try:
         claims = decode_case_share_token(token, case_id)
     except HTTPException:
@@ -1015,6 +1020,8 @@ def _compute_centrality_uncached() -> list[dict]:
 
 @router.get("/analytics/centrality")
 async def analytics_centrality(current_user: dict = Depends(get_current_user)):
+    if search_scope(current_user) is not None:
+        raise HTTPException(status_code=403, detail="State-level scope is required for graph-wide analytics.")
     rows = await run_in_threadpool(_compute_centrality)
     log_action(current_user, action="view_centrality", resource="analytics")
     return rows[:25]
@@ -1084,6 +1091,8 @@ def _compute_communities() -> list[dict]:
 
 @router.get("/analytics/communities")
 async def analytics_communities(current_user: dict = Depends(get_current_user)):
+    if search_scope(current_user) is not None:
+        raise HTTPException(status_code=403, detail="State-level scope is required for graph-wide analytics.")
     clusters = await run_in_threadpool(_compute_communities)
     log_action(current_user, action="view_communities", resource="analytics")
     return clusters
@@ -1855,6 +1864,8 @@ async def verify_audit_chain(current_user: dict = Depends(require_role("admin"))
 
 @router.get("/admin/ingestion-health")
 async def ingestion_health(current_user: dict = Depends(require_role("admin", "supervisor"))):
+    if search_scope(current_user) is not None:
+        raise HTTPException(status_code=403, detail="State-level scope is required for ingestion health.")
     counts = {"queued": 0, "processing": 0, "processed": 0, "quarantined": 0}
     last_run = None
     for key in _redis.scan_iter("argus:jobs:*"):

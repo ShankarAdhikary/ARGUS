@@ -13,7 +13,8 @@ from tests.unit.test_platform_critical_path import _auth_headers
 
 
 def user(role="investigator", jurisdiction="Central District"):
-    return {"full_name": "T", "role": role, "jurisdiction": jurisdiction}
+    scope = "State HQ" if role in {"admin", "supervisor", "analyst"} and jurisdiction == "Central District" else jurisdiction
+    return {"full_name": "T", "role": role, "jurisdiction": scope}
 
 
 def pattern(pid, ptype="phone_cluster_hub", entities=("9999988888",), confidence=0.9):

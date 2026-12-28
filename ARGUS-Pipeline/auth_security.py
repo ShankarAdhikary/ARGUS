@@ -22,7 +22,7 @@ import revocation
 from fastapi import Header, HTTPException
 
 import config
-from request_context import set_request_user, CROSS_JURISDICTION_ROLES
+from request_context import may_cross_jurisdiction, set_request_user
 from config import JWT_ALGORITHM, JWT_EXPIRE_MINUTES, JWT_SECRET, MFA_ENCRYPTION_KEY, MFA_ISSUER
 
 PBKDF2_ITERATIONS = 200_000
@@ -135,7 +135,7 @@ def user_from_oidc_claims(payload: dict) -> dict:
         raise HTTPException(status_code=403, detail="Your account has no ARGUS role assigned.")
     username = payload.get("preferred_username") or payload["sub"]
     jurisdiction = str(payload.get(config.KEYCLOAK_JURISDICTION_CLAIM) or "").strip()
-    if role not in CROSS_JURISDICTION_ROLES and not jurisdiction:
+    if not jurisdiction:
         # Fail closed. A scoped officer with no jurisdiction would otherwise be matched against records that have none (cases
         # default to an empty jurisdiction). The usual cause is a Keycloak user-profile that does not declare the attribute, in
         # which case Keycloak silently drops it from the token (docs/SSO.md).
@@ -171,6 +171,8 @@ async def get_current_user(authorization: Optional[str] = Header(default=None)) 
         "role": payload["role"],
         "jurisdiction": payload["jurisdiction"],
     }
+    if not user["jurisdiction"]:
+        raise HTTPException(status_code=403, detail="Your account has no jurisdiction assigned.")
     set_request_user(user)  # lets the database layer apply row-level security for this caller
     return user
 
@@ -183,6 +185,8 @@ def require_role(*roles: str):
     def wrapped(current_user: dict = Depends(get_current_user)) -> dict:
         if current_user["role"] not in roles:
             raise HTTPException(status_code=403, detail=f"Requires role: {' or '.join(roles)}.")
+        if roles == ("admin",) and not may_cross_jurisdiction(current_user):
+            raise HTTPException(status_code=403, detail="State-level scope is required for administration.")
         return current_user
 
     return wrapped

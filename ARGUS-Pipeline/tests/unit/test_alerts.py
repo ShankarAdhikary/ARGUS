@@ -16,7 +16,8 @@ from tests.unit.test_platform_critical_path import _auth_headers
 
 
 def user(role="investigator", uid="u-1"):
-    return {"user_id": uid, "employee_id": "E1", "full_name": "T", "role": role, "jurisdiction": "Central District"}
+    return {"user_id": uid, "employee_id": "E1", "full_name": "T", "role": role,
+            "jurisdiction": "State HQ" if role in {"admin", "supervisor", "analyst"} else "Central District"}
 
 
 # ---- ownership -----------------------------------------------------------------------------------------------------------

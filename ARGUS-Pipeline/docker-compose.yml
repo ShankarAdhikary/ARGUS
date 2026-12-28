@@ -64,6 +64,7 @@ services:
       ENABLE_INDIC_NER: ${ENABLE_INDIC_NER:-true}
       INDIC_NER_MODEL: ${INDIC_NER_MODEL:-ai4bharat/IndicNER}
       ENABLE_VOICE: ${ENABLE_VOICE:-true}
+      DISABLE_FACE_WARMUP: ${DISABLE_FACE_WARMUP:-false}
       # Fingerprint engine, swappable from .env (fingerprint:JvmSourceAFISEngine = SourceAFIS through a JVM bridge).
       FINGERPRINT_ENGINE: ${FINGERPRINT_ENGINE:-}
       FINGERPRINT_DPI: ${FINGERPRINT_DPI:-500}

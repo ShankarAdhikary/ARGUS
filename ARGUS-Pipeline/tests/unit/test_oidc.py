@@ -156,5 +156,7 @@ def test_a_scoped_role_with_a_jurisdiction_is_accepted_and_trimmed():
 
 
 @pytest.mark.parametrize("role", ["admin", "supervisor", "analyst"])
-def test_cross_jurisdiction_roles_do_not_need_one(role):
-    assert auth_security.user_from_oidc_claims(_claims([role]))["jurisdiction"] == ""
+def test_all_roles_need_an_explicit_jurisdiction(role):
+    with pytest.raises(HTTPException) as err:
+        auth_security.user_from_oidc_claims(_claims([role]))
+    assert err.value.status_code == 403

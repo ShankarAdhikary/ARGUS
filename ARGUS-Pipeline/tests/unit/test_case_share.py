@@ -19,7 +19,8 @@ OTHER = "dddddddd-0000-0000-0000-000000000043"
 
 
 def user(role="investigator", jurisdiction="Central District"):
-    return {"user_id": "u-1", "employee_id": "INV001", "full_name": "Rahul Verma", "role": role, "jurisdiction": jurisdiction}
+    scope = "State HQ" if role in {"admin", "supervisor", "analyst"} and jurisdiction == "Central District" else jurisdiction
+    return {"user_id": "u-1", "employee_id": "INV001", "full_name": "Rahul Verma", "role": role, "jurisdiction": scope}
 
 
 @pytest.fixture
@@ -91,6 +92,15 @@ def test_valid_ticket_reports_provenance_and_is_audited(env):
     out = check(token_of(share()))
     assert out["valid"] and out["shared_by"] == "Rahul Verma" and out["scope"] == "read"
     assert actions()[-1] == "open_case_share"
+
+
+def test_valid_ticket_cannot_reveal_provenance_to_another_district(env):
+    ticket = token_of(share())
+    env["case_jurisdiction"] = "West Range"
+    with pytest.raises(HTTPException) as err:
+        asyncio.run(pa.check_case_share(CASE, token=ticket, current_user=user()))
+    assert err.value.status_code == 403
+    assert "open_case_share" not in actions()
 
 
 def expired_token():

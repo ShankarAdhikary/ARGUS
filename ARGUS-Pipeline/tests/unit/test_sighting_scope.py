@@ -12,7 +12,8 @@ import platform_api as pa
 
 
 def user(role="investigator", jurisdiction="Central District"):
-    return {"full_name": "D. Iyer", "role": role, "jurisdiction": jurisdiction}
+    scope = "State HQ" if role in {"admin", "supervisor", "analyst"} and jurisdiction == "Central District" else jurisdiction
+    return {"full_name": "D. Iyer", "role": role, "jurisdiction": scope}
 
 
 def event(**kw):

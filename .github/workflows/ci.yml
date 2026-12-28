@@ -57,3 +57,44 @@ jobs:
       # Generate a throw-away .env exactly as a new user would, then have Compose validate the stack definition.
       - run: python3 ARGUS-Pipeline/scripts/init_env.py
       - run: docker compose config --quiet
+
+  integration:
+    name: Live integration on disposable Compose stack
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      ARGUS_ENV: development
+      ARGUS_LIVE_TESTS: "1"
+      INSTALL_INDIC_NER: "false"
+      ENABLE_INDIC_NER: "false"
+      INSTALL_VOICE: "false"
+      ENABLE_VOICE: "false"
+      INSTALL_VOICEPRINT: "false"
+      VOICEPRINT_ENABLED: "false"
+      DISABLE_FACE_WARMUP: "true"
+      COMPOSE_PROJECT_NAME: argus-ci
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 ARGUS-Pipeline/scripts/init_env.py
+      - run: docker compose up -d --build api worker
+      - name: Wait for API health
+        run: |
+          for attempt in $(seq 1 90); do
+            if docker compose exec -T api python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"; then exit 0; fi
+            sleep 5
+          done
+          exit 1
+      - name: Seed synthetic graph, search and case fixtures
+        run: |
+          docker compose exec -T api python scripts/seed_demo.py
+          docker compose exec -T api python generate_demo_dataset.py --firs-per-network 120
+          docker compose exec -T api python load_demo.py
+          docker compose exec -T api python seed_demo_cases.py
+      - name: Run every live integration module
+        run: |
+          docker compose exec -T api pip install --disable-pip-version-check pytest httpx2
+          docker compose exec -T -e ARGUS_LIVE_TESTS=1 api python -m pytest tests/integration -q
+      - if: always()
+        run: docker compose logs --tail=100 api worker postgres neo4j elasticsearch redis minio
+      - if: always()
+        run: docker compose down -v --remove-orphans

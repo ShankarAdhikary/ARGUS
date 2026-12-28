@@ -53,7 +53,7 @@ def test_nothing_to_change_and_no_ops_are_reported():
 def test_an_investigator_must_keep_a_jurisdiction():
     assert "jurisdiction" in refused(422, jurisdiction="  ")
     assert "jurisdiction" in refused(422, target=row(role="admin", jurisdiction=""), role="investigator")
-    assert change(target=row(role="analyst", jurisdiction="X"), jurisdiction="")["jurisdiction"] == ""        # cross-jurisdiction roles do not need one
+    assert "jurisdiction" in refused(422, target=row(role="analyst", jurisdiction="X"), jurisdiction="")
 
 
 def test_you_cannot_demote_or_deactivate_yourself():

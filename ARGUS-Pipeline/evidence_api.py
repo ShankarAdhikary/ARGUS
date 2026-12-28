@@ -14,12 +14,10 @@ import platform_api
 from auth_security import get_current_user
 from config import BUCKET_NAME
 from db import get_cursor
+from request_context import may_cross_jurisdiction
 
 logger = logging.getLogger("argus.evidence")
 router = APIRouter(prefix="/api/v1/evidence", tags=["evidence"])
-
-CROSS_ROLES = ("admin", "supervisor", "analyst")
-
 
 def _fail(exc: Exception) -> HTTPException:
     logger.exception("evidence endpoint failure: %s", exc)
@@ -98,7 +96,7 @@ async def verify_file(file_id: str, justification: Optional[str] = Query(default
             raise HTTPException(status_code=404, detail="No ledger entry for that file.")
         if entry["case_id"]:
             await run_in_threadpool(_authorize_case, str(entry["case_id"]), justification, current_user)
-        elif current_user["role"] not in CROSS_ROLES and entry["uploaded_by"] != current_user["full_name"]:
+        elif not may_cross_jurisdiction(current_user) and entry["uploaded_by"] != current_user["full_name"]:
             raise HTTPException(status_code=403, detail="Not permitted to verify this file.")
         data = await run_in_threadpool(_read_minio, file_id)
         chain = evidence.check_chain(await run_in_threadpool(evidence.load_chain))

@@ -9,8 +9,13 @@ from __future__ import annotations
 from contextvars import ContextVar
 from typing import Optional
 
-# Roles that are not confined to one jurisdiction. This single tuple drives the API checks AND the database policies.
+# Roles eligible for state/national scope. A district-assigned holder of any of these roles stays in that district.
 CROSS_JURISDICTION_ROLES = ("admin", "supervisor", "analyst")
+STATEWIDE_JURISDICTIONS = ("National", "State HQ")
+
+
+def may_cross_jurisdiction(user: dict) -> bool:
+    return user.get("role") in CROSS_JURISDICTION_ROLES and user.get("jurisdiction") in STATEWIDE_JURISDICTIONS
 
 _current: ContextVar[Optional[dict]] = ContextVar("argus_request_user", default=None)
 

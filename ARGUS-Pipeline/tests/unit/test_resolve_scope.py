@@ -15,7 +15,8 @@ from tests.unit.test_platform_critical_path import _auth_headers
 
 
 def user(role, jurisdiction="Central District", name="Test Officer"):
-    return {"full_name": name, "role": role, "jurisdiction": jurisdiction}
+    scope = "State HQ" if role in {"admin", "supervisor", "analyst"} and jurisdiction == "Central District" else jurisdiction
+    return {"full_name": name, "role": role, "jurisdiction": scope}
 
 
 @pytest.fixture

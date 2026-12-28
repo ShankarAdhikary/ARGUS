@@ -12,7 +12,7 @@ import psycopg2.extras
 from psycopg2.pool import SimpleConnectionPool
 
 from auth_security import hash_password
-from request_context import CROSS_JURISDICTION_ROLES, get_request_user
+from request_context import CROSS_JURISDICTION_ROLES, STATEWIDE_JURISDICTIONS, get_request_user
 from config import (
     POSTGRES_DB,
     POSTGRES_HOST,
@@ -394,7 +394,8 @@ DEMO_USERS = [
 
 def _rls_sql() -> str:
     roles = ", ".join(f"'{r}'" for r in CROSS_JURISDICTION_ROLES)
-    caller_may_see = f"(jurisdiction = current_setting('app.jurisdiction', true) OR current_setting('app.role', true) IN ({roles}))"
+    scopes = ", ".join(f"'{j}'" for j in STATEWIDE_JURISDICTIONS)
+    caller_may_see = f"(jurisdiction = current_setting('app.jurisdiction', true) OR (current_setting('app.role', true) IN ({roles}) AND current_setting('app.jurisdiction', true) IN ({scopes})))"
     child = "EXISTS (SELECT 1 FROM cases c WHERE c.case_id = {table}.case_id)"  # inherits the cases policy
     return f"""
 SELECT pg_advisory_xact_lock(724002);  -- API workers start together; apply the policies one at a time
@@ -503,11 +504,20 @@ def init_db() -> None:
     DDL (schema, migrations, RLS policies) deadlocks; with it the second worker simply waits and finds every step
     already done (all of them are idempotent).
     """
+    import time
+
     conn = psycopg2.connect(host=POSTGRES_HOST, port=POSTGRES_PORT, user=POSTGRES_USER, password=POSTGRES_PASSWORD, dbname=POSTGRES_DB)
     conn.autocommit = True
     try:
         with conn.cursor() as cur:
-            cur.execute("SELECT pg_advisory_lock(%s)", (INIT_LOCK,))
+            # A blocking pg_advisory_lock call keeps a transaction snapshot open while it waits. CREATE INDEX
+            # CONCURRENTLY in the first worker then waits for that snapshot, while the second worker waits for
+            # the first worker's lock. Polling ends each statement before the next attempt and breaks that cycle.
+            while True:
+                cur.execute("SELECT pg_try_advisory_lock(%s)", (INIT_LOCK,))
+                if cur.fetchone()[0]:
+                    break
+                time.sleep(0.2)
             try:
                 _init_db()
             finally:

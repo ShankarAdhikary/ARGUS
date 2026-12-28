@@ -16,6 +16,29 @@ services; live checks require a disposable Compose stack.
 | Mutation check | `python tests/acceptance/mutation_check.py` | Breaks the code on purpose in a temporary copy; every break must fail a test. |
 | Live checks, integration | See the live-check section below | Require a disposable stack; these checks write audit rows that cannot be deleted. |
 
+## Phase 3 pilot verification
+
+CI now has a disposable Compose integration job that starts real Postgres/PostGIS, Neo4j, Elasticsearch, Redis and MinIO (with Vault), seeds synthetic records, then runs **all** `tests/integration` modules. It cleans its project volumes afterward. The expanded local isolated-stack suite passed **52 tests**. The CI job has not yet produced a GitHub Actions run in this workspace.
+
+Local unit tests cover login lockout and police-mode fail-closed behavior, upload length without a `Content-Length` header, and SQL, Cypher and Elasticsearch query binding. The frontend build now runs component tests for login, search, network exploration and supervisor merge approval.
+
+The route inventory test checks that every `/api/v1` operation declares authentication or appears in the reviewed public allowlist. Live district tests cover case routes, search, graph, administration, analytics and ingestion job ownership. These checks do **not** yet prove district isolation for every parameter combination of every endpoint. Complete that review before a police pilot.
+
+For load timing, run [`benchmark_fir_scale.py`](../ARGUS-Pipeline/scripts/benchmark_fir_scale.py) inside a **disposable** seeded API/worker stack with `httpx2` installed. It ingests synthetic batches through the API and worker, verifies Elasticsearch and Neo4j counts, then writes p50/p95 search and graph latency plus ingestion throughput. Local measurements (20 timing samples per search and graph cell):
+
+| Synthetic FIRs | New FIRs ingested | Ingestion time | Rate (FIRs/s) | Search p50/p95 (ms) | Graph p50/p95 (ms) |
+|---:|---:|---:|---:|---:|---:|
+| 1,000 | 1,000 | 54.79 s | 18.25 | 41.21 / 53.67 | 38.91 / 68.49 |
+| 10,000 | 10,000 | 432.92 s | 23.1 | 26.25 / 42.91 | 28.43 / 45.28 |
+| 100,000 | 90,000 more | 5,834.57 s | 15.43 | 33.05 / 48.21 | 18.84 / 33.55 |
+
+The 1,000 run and larger run used distinct synthetic prefixes on the same host; these numbers are not portable capacity guarantees. Elasticsearch and Neo4j each matched the target count at every measured scale.
+The raw benchmark outputs are in [`phase3-1k.json`](benchmarks/phase3-1k.json) and [`phase3-10k-100k.json`](benchmarks/phase3-10k-100k.json).
+
+For the destructive recovery drill, use a disposable project named `argus-test-*`, then run [`test_recovery.sh`](../ARGUS-Pipeline/scripts/test_recovery.sh). It takes `scripts/backup.sh` output, wipes the project volumes, restores them, and compares Postgres cases/audit, Neo4j FIRs, Elasticsearch FIRs and MinIO object counts. The backup now includes Vault AppRole credentials, needed to restart the agent after a complete volume wipe. The Vault unseal key is still kept separately. Redis queue state is ephemeral and is not compared. The local end-to-end drill passed after a full wipe: before and after both had 3 Postgres cases, 0 audit rows, 5 Neo4j FIRs, 5 Elasticsearch FIRs and 0 MinIO objects.
+
+Dependency audit on 2026-12-28: `npm audit --audit-level=high` reported **0 vulnerabilities** after updating the test dependencies. `pip-audit -r requirements.txt` initially reported 14 advisories across `cryptography 45.0.7` and `pillow 13.0.0`; after raising the cryptography minimum, it reported **1 remaining advisory**, `CVE-2026-137940` in Pillow 13.0.0, with no fix version supplied by the scanner. Treat that finding as unresolved for a police pilot.
+
 ## Acceptance criteria and the agent suite
 
 `ARGUS-Pipeline/tests/acceptance/criteria.py` lists acceptance criteria as tickets (accounts, case lifecycle, alerts, reports, geography,

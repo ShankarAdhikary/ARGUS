@@ -1,0 +1,24 @@
+{
+  "run_id": "phase3a",
+  "batch_size": 500,
+  "results": [
+    {
+      "fir_count": 1000,
+      "new_firs": 1000,
+      "ingestion_seconds": 54.79,
+      "ingestion_records_per_second": 18.25,
+      "search": {
+        "p50_ms": 41.21,
+        "p95_ms": 53.67,
+        "samples": 20
+      },
+      "graph": {
+        "p50_ms": 38.91,
+        "p95_ms": 68.49,
+        "samples": 20
+      },
+      "elasticsearch_count": 1000,
+      "neo4j_count": 1000
+    }
+  ]
+}

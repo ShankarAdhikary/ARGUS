@@ -36,12 +36,13 @@ sign-in code with Keycloak directly). The login page then shows a single "Sign i
    * Advanced > *Proof Key for Code Exchange Code Challenge Method*: `S256` (makes PKCE mandatory)
 3. **Audience**: Client scopes > `argus-web-dedicated` > add mapper *Audience*, included custom audience `argus-api`, **add to access
    token ON**. Without it the API rejects every token (wrong audience).
-4. **Jurisdiction** (decides what an investigator may see): add a mapper *User Attribute*, attribute `jurisdiction`, claim `jurisdiction`,
+4. **Jurisdiction** (decides what each user may see): add a mapper *User Attribute*, attribute `jurisdiction`, claim `jurisdiction`,
    add to access token and ID token.
    **Trap (Keycloak 24+):** the attribute must also be **declared in Realm settings > User profile** (add attribute `jurisdiction`,
    admin can edit). Keycloak silently drops undeclared attributes, so every token would carry no jurisdiction. ARGUS refuses a
-   sign-in by an investigator whose token has none ("Your account has no jurisdiction assigned") rather than guess.
-   Admin, supervisor and analyst are cross-jurisdiction and do not need one.
+   sign-in when a token has none ("Your account has no jurisdiction assigned") rather than guess.
+   Only admin, supervisor and analyst accounts explicitly assigned `State HQ` or `National` have cross-jurisdiction access.
+   The same roles assigned to a district remain scoped to that district.
 5. **Second factor**: Authentication > Flows > *browser* > make *Conditional OTP / OTP Form* **Required** (or require the "Configure
    OTP" required action for all users). ARGUS no longer asks for a code itself in this mode.
 6. Token lifetimes: access token 5 minutes (default) is right; the web app renews it silently with the refresh token until the

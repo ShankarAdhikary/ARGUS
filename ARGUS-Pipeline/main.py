@@ -80,6 +80,7 @@ import rules_engine
 import search_core
 from legal_graph import ensure_schema
 from auth_security import get_current_user, require_role
+from request_context import may_cross_jurisdiction
 from platform_api import enforce_case_access
 
 logger = logging.getLogger("argus.api")
@@ -117,7 +118,7 @@ async def _startup() -> None:
     assert_production_safe()
     assert_police_safe()
     # Load the face models in the background so the first Hunt/Enroll isn't a ~minute-long cold start.
-    if not config.POLICE_MODE:
+    if not config.POLICE_MODE and os.getenv("DISABLE_FACE_WARMUP", "false").lower() != "true":
         asyncio.create_task(asyncio.to_thread(_warm_face_models))
     try:
         init_db()
@@ -338,8 +339,12 @@ async def ingest_dataset(
     try:
         if case_id:  # evidence attached to a case: the uploader must be allowed to see that case
             await asyncio.to_thread(_authorize_case, case_id, justification, current_user)
-        file_bytes = await file.read()
-        filename = file.filename or "dataset.json"
+        file_bytes = await file.read(MAX_REQUEST_BYTES + 1)
+        if len(file_bytes) > MAX_REQUEST_BYTES:
+            raise HTTPException(status_code=413, detail="Dataset exceeds the upload size limit.")
+        filename = re.sub(r"[^A-Za-z0-9._-]", "_", Path(file.filename or "dataset.json").name)[:120]
+        if filename in {"", ".", ".."}:
+            filename = "dataset.json"
         lowered_filename = filename.lower()
         dataset_type = (
             "fir" if "fir" in lowered_filename
@@ -351,7 +356,7 @@ async def ingest_dataset(
 
         checksum = hashlib.sha256(file_bytes).hexdigest()
         job_id = str(uuid.uuid4())
-        checksum_key = f"argus:ingest:checksum:{checksum}"
+        checksum_key = f"argus:ingest:checksum:{current_user['jurisdiction']}:{checksum}"
         if not redis_client.set(checksum_key, job_id, nx=True):
             existing_job = redis_client.get(checksum_key).decode("utf-8")
             return {
@@ -382,6 +387,7 @@ async def ingest_dataset(
                 "storage_path": file_path,
                 "sha256": checksum,
                 "record_count": record_count,
+                "jurisdiction": current_user["jurisdiction"],
             })
         except Exception:
             redis_client.delete(checksum_key)
@@ -405,7 +411,15 @@ async def get_job_status(job_id: str, current_user: dict = Depends(get_current_u
     status = redis_client.get(f"argus:jobs:{job_id}")
     if not status:
         raise HTTPException(status_code=404, detail="Job not found.")
-    return json.loads(status)
+    job = json.loads(status)
+    _assert_job_scope(job, current_user)
+    return job
+
+
+def _assert_job_scope(job: dict, current_user: dict) -> None:
+    if may_cross_jurisdiction(current_user) or job.get("jurisdiction") == current_user["jurisdiction"]:
+        return
+    raise HTTPException(status_code=404, detail="Job not found.")
 
 
 @app.post("/api/v1/jobs/{job_id}/retry")
@@ -418,11 +432,12 @@ async def retry_job(
     if not raw_status:
         raise HTTPException(status_code=404, detail="Job not found.")
     job = json.loads(raw_status)
+    _assert_job_scope(job, current_user)
     if job.get("status") not in {"quarantined", "failed"}:
         raise HTTPException(status_code=409, detail="Only quarantined or failed jobs can be retried.")
     event = {
         key: job[key]
-        for key in ("job_id", "dataset_type", "filename", "storage_path", "sha256", "record_count")
+        for key in ("job_id", "dataset_type", "filename", "storage_path", "sha256", "record_count", "jurisdiction")
         if key in job
     }
     if dataset_type:
@@ -521,7 +536,7 @@ async def ingest_text(
         encoded = json.dumps(normalized).encode("utf-8")
         checksum = hashlib.sha256(encoded).hexdigest()
         job_id = str(uuid.uuid4())
-        checksum_key = f"argus:extraction:checksum:{checksum}"
+        checksum_key = f"argus:extraction:checksum:{current_user['jurisdiction']}:{checksum}"
         if not redis_client.set(checksum_key, job_id, nx=True):
             existing_job = redis_client.get(checksum_key).decode("utf-8")
             return {"status": "duplicate", "job_id": existing_job, "source_id": payload.source_id}
@@ -540,6 +555,7 @@ async def ingest_text(
                 "sha256": checksum,
                 "entity_count": len(extraction.entities),
                 "relationship_count": len(extraction.relationships),
+                "jurisdiction": current_user["jurisdiction"],
             }
             # Member 2 consumes only validated normalized candidates from this queue.
             redis_client.set(f"argus:jobs:{job_id}", json.dumps({"status": "queued_for_graph", **event}))

@@ -55,6 +55,10 @@ def test_visibility_follows_role_and_jurisdiction_with_no_where_clause() -> None
     own = _count("SELECT count(*) AS n FROM cases", INVESTIGATOR)
     assert 0 < own < everything
     assert _count("SELECT count(*) AS n FROM cases WHERE jurisdiction <> 'Central District'", INVESTIGATOR) == 0
+    for role in ("admin", "supervisor", "analyst"):
+        district_user = {"role": role, "jurisdiction": "Central District"}
+        assert _count("SELECT count(*) AS n FROM cases", district_user) == own
+        assert _count("SELECT count(*) AS n FROM cases WHERE jurisdiction <> 'Central District'", district_user) == 0
 
 
 def test_unknown_or_empty_context_fails_closed() -> None:

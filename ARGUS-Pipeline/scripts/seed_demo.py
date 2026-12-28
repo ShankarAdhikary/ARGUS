@@ -25,6 +25,7 @@ from config import (
     NEO4J_URI,
     NEO4J_USER,
     REDIS_HOST,
+    REDIS_PASSWORD,
     REDIS_PORT,
 )
 from db import get_cursor, init_db
@@ -43,7 +44,7 @@ ENTITIES = [
 def seed() -> None:
     init_db()
     es = Elasticsearch(ELASTICSEARCH_URL, **ES_AUTH_KWARGS)
-    redis_client = redis.Redis(host=REDIS_HOST, port=REDIS_PORT, db=0)
+    redis_client = redis.Redis(host=REDIS_HOST, port=REDIS_PORT, db=0, password=REDIS_PASSWORD)
     neo4j = GraphDatabase.driver(NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASSWORD))
 
     for index in ("argus-firs", "argus-cdrs"):

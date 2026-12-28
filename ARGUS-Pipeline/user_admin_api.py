@@ -22,7 +22,6 @@ import revocation
 from audit import log_action
 from auth_security import hash_password, oidc_enabled, require_role
 from db import get_cursor
-from request_context import CROSS_JURISDICTION_ROLES
 
 logger = logging.getLogger("argus.users")
 router = APIRouter(prefix="/api/v1/admin", tags=["user-management"])
@@ -85,8 +84,8 @@ def check_user_change(actor: dict, target: dict, patch: UserPatch, other_active_
     if "role" in fields and patch.role:
         updates["role"] = patch.role
     jurisdiction = (patch.jurisdiction or "").strip() if "jurisdiction" in fields else target["jurisdiction"]
-    if new_role not in CROSS_JURISDICTION_ROLES and not jurisdiction:
-        _refuse(422, "An investigator needs a jurisdiction: it is what limits what they can see.")
+    if not jurisdiction:
+        _refuse(422, "A jurisdiction is required: it limits what the user can see.")
     if "jurisdiction" in fields:
         updates["jurisdiction"] = jurisdiction
     try:
@@ -159,8 +158,8 @@ async def create_user(payload: UserCreate, current_user: dict = Depends(require_
     except account_policy.PolicyError as exc:
         _refuse(422, str(exc))
     jurisdiction = payload.jurisdiction.strip()
-    if payload.role not in CROSS_JURISDICTION_ROLES and not jurisdiction:
-        _refuse(422, "An investigator needs a jurisdiction: it is what limits what they can see.")
+    if not jurisdiction:
+        _refuse(422, "A jurisdiction is required: it limits what the user can see.")
     temporary = account_policy.generate_password()
     password_hash, salt = hash_password(temporary)
     with get_cursor(commit=True) as cur:

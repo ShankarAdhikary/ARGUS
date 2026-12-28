@@ -17,6 +17,7 @@ from fastapi.responses import Response
 from audit import log_action
 from auth_security import require_role
 from db import get_cursor
+from platform_api import _assert_case_scope, _fetch_case_detail
 
 router = APIRouter(prefix="/api/v1", tags=["admin-reports"])
 
@@ -215,6 +216,7 @@ async def notification_health(current_user: dict = Depends(require_role("admin")
 @router.get("/cases/{case_id}/access-log")
 async def case_access_log(case_id: str, limit: int = Query(default=100, ge=1, le=500), current_user: dict = Depends(require_role("admin", "supervisor"))):
     """Who opened, exported or tried to open this case. Reading it does not reveal the case itself, only who touched it."""
+    _assert_case_scope(_fetch_case_detail(case_id), current_user)
     with get_cursor() as cur:
         cur.execute("SELECT case_id, is_sensitive FROM cases WHERE case_id = %s", (case_id,))
         case = cur.fetchone()

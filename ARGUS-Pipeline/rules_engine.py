@@ -20,7 +20,7 @@ import delivery
 import inbox
 from auth_security import oidc_enabled
 from db import get_cursor
-from request_context import CROSS_JURISDICTION_ROLES
+from request_context import may_cross_jurisdiction
 from scoping import SUSPECT_IN_SCOPE
 
 logger = logging.getLogger("argus.rules")
@@ -93,7 +93,7 @@ def owner_context(rule: dict) -> Optional[dict]:
 
 
 def _scope_of(owner: dict) -> Optional[str]:
-    return None if owner["role"] in CROSS_JURISDICTION_ROLES else owner["jurisdiction"]
+    return None if may_cross_jurisdiction(owner) else owner["jurisdiction"]
 
 
 def match_burner_phones(owner: dict, params: dict, now: Optional[datetime] = None) -> list[dict]:

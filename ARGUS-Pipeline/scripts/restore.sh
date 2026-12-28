@@ -7,13 +7,17 @@ SRC="${1:?backup directory}"; [ "${2:-}" = "--yes" ] || { echo "Add --yes to con
 ( cd "$SRC" && sha256sum -c SHA256SUMS )
 COMPOSE=(docker compose -f docker-compose.yml)
 [ -f docker-compose.prod.yml ] && [ "${ARGUS_ENV:-}" = production ] && COMPOSE+=(-f docker-compose.prod.yml)
+[ -n "${ARGUS_COMPOSE_OVERRIDE:-}" ] && COMPOSE+=(-f "$ARGUS_COMPOSE_OVERRIDE")
+RESTORE_UNSEAL_KEY="${VAULT_UNSEAL_KEY:-}"
 set -a; [ -f .env ] && . ./.env; set +a
+if [ -n "$RESTORE_UNSEAL_KEY" ]; then export VAULT_UNSEAL_KEY="$RESTORE_UNSEAL_KEY"; fi
 PROJECT=$("${COMPOSE[@]}" config --format json | python3 -c 'import json,sys;print(json.load(sys.stdin)["name"])')
 "${COMPOSE[@]}" down
-for v in es_data minio_data vault_data; do
+for v in es_data minio_data vault_data vault_auth; do
   docker run --rm -v "${PROJECT}_${v}:/dst" -v "$SRC:/in:ro" alpine sh -c "rm -rf /dst/* /dst/.[!.]* 2>/dev/null; tar xzf /in/${v}.tar.gz -C /dst"
 done
-tar xzf "$SRC/uploads.tar.gz"
+mkdir -p uploads
+docker run --rm -v "$PWD/uploads:/work/uploads" -v "$SRC:/in:ro" alpine sh -c 'cd /work && tar xzf /in/uploads.tar.gz'
 NEO_IMAGE="$(grep -E '^\s+image: neo4j' docker-compose.yml | head -1 | awk '{print $2}')"
 docker rm -f argus-restore-neo4j >/dev/null 2>&1 || true
 docker create --name argus-restore-neo4j --user neo4j -v "${PROJECT}_neo4j_data:/data" --entrypoint neo4j-admin "$NEO_IMAGE" database load neo4j --from-path=/tmp --overwrite-destination=true >/dev/null

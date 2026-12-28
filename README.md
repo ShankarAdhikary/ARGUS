@@ -22,7 +22,7 @@ need a human to confirm.
 
 ## Quick start
 
-You need Docker (with Compose v2), Node.js 18+ and about 6 GB of free RAM.
+You need Docker (with Compose v2), Node.js 20.19+ or 22.12+, and about 6 GB of free RAM.
 
 ```bash
 git clone https://github.com/ShankarAdhikary/ARGUS.git

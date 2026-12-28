@@ -127,7 +127,7 @@ def _make_token(role: str = "investigator") -> str:
         "employee_id": "UNIT001",
         "full_name": "Unit Tester",
         "role": role,
-        "jurisdiction": "Test",
+        "jurisdiction": "State HQ" if role in {"admin", "supervisor", "analyst"} else "Test",
     })
 
 

@@ -16,7 +16,7 @@ import rules_engine
 from audit import log_action
 from auth_security import get_current_user, oidc_enabled
 from db import get_cursor
-from request_context import CROSS_JURISDICTION_ROLES
+from request_context import may_cross_jurisdiction
 
 router = APIRouter(prefix="/api/v1", tags=["alerts"])
 MAX_RULES_PER_USER = 50
@@ -26,7 +26,7 @@ RuleType = Literal["entity", "burner_phone", "pattern"]
 def _mine(user: dict, alias: str = "") -> tuple[str, list]:
     """SQL condition limiting rows to the caller's (plus, for cross-jurisdiction roles, legacy ownerless rows)."""
     col = f"{alias}owner_id"
-    if user["role"] in CROSS_JURISDICTION_ROLES:
+    if may_cross_jurisdiction(user):
         return f"({col} = %s OR {col} IS NULL)", [str(user["user_id"])]
     return f"{col} = %s", [str(user["user_id"])]
 
