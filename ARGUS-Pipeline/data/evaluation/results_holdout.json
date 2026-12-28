@@ -1,0 +1,392 @@
+{
+  "split": "holdout",
+  "fir_count": 30,
+  "name_pair_count": 60,
+  "cloud_ai": "disabled",
+  "indic_ner": "disabled",
+  "methods": {
+    "regex_fallback": 30
+  },
+  "by_language": {
+    "english": {
+      "person": {
+        "tp": 10,
+        "fp": 0,
+        "fn": 1,
+        "precision": 1.0,
+        "recall": 0.9091,
+        "f1": 0.9524
+      },
+      "phone": {
+        "tp": 10,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "account": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 10,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "legal_section": {
+        "tp": 10,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "name_resolution": {
+        "tp": 10,
+        "fp": 6,
+        "fn": 0,
+        "precision": 0.625,
+        "recall": 1.0,
+        "f1": 0.7692
+      }
+    },
+    "hindi": {
+      "person": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 10,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "phone": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 10,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "account": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 10,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "legal_section": {
+        "tp": 10,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "name_resolution": {
+        "tp": 10,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      }
+    },
+    "mixed": {
+      "person": {
+        "tp": 10,
+        "fp": 0,
+        "fn": 1,
+        "precision": 1.0,
+        "recall": 0.9091,
+        "f1": 0.9524
+      },
+      "phone": {
+        "tp": 10,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "account": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 10,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "legal_section": {
+        "tp": 10,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "name_resolution": {
+        "tp": 10,
+        "fp": 5,
+        "fn": 0,
+        "precision": 0.6667,
+        "recall": 1.0,
+        "f1": 0.8
+      }
+    }
+  },
+  "overall": {
+    "person": {
+      "tp": 20,
+      "fp": 0,
+      "fn": 12,
+      "precision": 1.0,
+      "recall": 0.625,
+      "f1": 0.7692
+    },
+    "phone": {
+      "tp": 20,
+      "fp": 0,
+      "fn": 10,
+      "precision": 1.0,
+      "recall": 0.6667,
+      "f1": 0.8
+    },
+    "account": {
+      "tp": 0,
+      "fp": 0,
+      "fn": 30,
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0
+    },
+    "legal_section": {
+      "tp": 30,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "name_resolution": {
+      "tp": 30,
+      "fp": 11,
+      "fn": 0,
+      "precision": 0.7317,
+      "recall": 1.0,
+      "f1": 0.8451
+    }
+  },
+  "error_count": 63,
+  "error_breakdown": {
+    "account:missed": 30,
+    "name_resolution:false_merge_suggestion": 11,
+    "person:missed": 12,
+    "phone:missed": 10
+  },
+  "error_ranking": "False merge suggestions first (highest similarity), then missed matches, then extraction misses/spurious values; ties by ID.",
+  "worst_20_errors": [
+    {
+      "id": "PAIR-044-english-different",
+      "split": "holdout",
+      "language": "english",
+      "task": "name_resolution",
+      "error": "false_merge_suggestion",
+      "query": "Amit Singh",
+      "candidate": "Amita Singh",
+      "similarity": 0.95,
+      "severity": 2.95
+    },
+    {
+      "id": "PAIR-044-mixed-different",
+      "split": "holdout",
+      "language": "mixed",
+      "task": "name_resolution",
+      "error": "false_merge_suggestion",
+      "query": "Amitt Singh",
+      "candidate": "Amita Singh",
+      "similarity": 0.95,
+      "severity": 2.95
+    },
+    {
+      "id": "PAIR-045-english-different",
+      "split": "holdout",
+      "language": "english",
+      "task": "name_resolution",
+      "error": "false_merge_suggestion",
+      "query": "Amita Singh",
+      "candidate": "Amit Singh",
+      "similarity": 0.95,
+      "severity": 2.95
+    },
+    {
+      "id": "PAIR-045-mixed-different",
+      "split": "holdout",
+      "language": "mixed",
+      "task": "name_resolution",
+      "error": "false_merge_suggestion",
+      "query": "Amitaa Singh",
+      "candidate": "Amit Singh",
+      "similarity": 0.95,
+      "severity": 2.95
+    },
+    {
+      "id": "PAIR-040-english-different",
+      "split": "holdout",
+      "language": "english",
+      "task": "name_resolution",
+      "error": "false_merge_suggestion",
+      "query": "Ramesh Singh",
+      "candidate": "Rajesh Singh",
+      "similarity": 0.92,
+      "severity": 2.92
+    },
+    {
+      "id": "PAIR-040-mixed-different",
+      "split": "holdout",
+      "language": "mixed",
+      "task": "name_resolution",
+      "error": "false_merge_suggestion",
+      "query": "Rameshh Singh",
+      "candidate": "Rajesh Singh",
+      "similarity": 0.92,
+      "severity": 2.92
+    },
+    {
+      "id": "PAIR-041-english-different",
+      "split": "holdout",
+      "language": "english",
+      "task": "name_resolution",
+      "error": "false_merge_suggestion",
+      "query": "Rajesh Singh",
+      "candidate": "Ramesh Singh",
+      "similarity": 0.92,
+      "severity": 2.92
+    },
+    {
+      "id": "PAIR-041-mixed-different",
+      "split": "holdout",
+      "language": "mixed",
+      "task": "name_resolution",
+      "error": "false_merge_suggestion",
+      "query": "Rajeshh Singh",
+      "candidate": "Ramesh Singh",
+      "similarity": 0.92,
+      "severity": 2.92
+    },
+    {
+      "id": "PAIR-042-english-different",
+      "split": "holdout",
+      "language": "english",
+      "task": "name_resolution",
+      "error": "false_merge_suggestion",
+      "query": "Suresh Singh",
+      "candidate": "Sunesh Singh",
+      "similarity": 0.92,
+      "severity": 2.92
+    },
+    {
+      "id": "PAIR-042-mixed-different",
+      "split": "holdout",
+      "language": "mixed",
+      "task": "name_resolution",
+      "error": "false_merge_suggestion",
+      "query": "Sureshh Singh",
+      "candidate": "Sunesh Singh",
+      "similarity": 0.92,
+      "severity": 2.92
+    },
+    {
+      "id": "PAIR-043-english-different",
+      "split": "holdout",
+      "language": "english",
+      "task": "name_resolution",
+      "error": "false_merge_suggestion",
+      "query": "Sunesh Singh",
+      "candidate": "Suresh Singh",
+      "similarity": 0.92,
+      "severity": 2.92
+    },
+    {
+      "id": "SYN-040-EN",
+      "split": "holdout",
+      "language": "english",
+      "task": "account",
+      "error": "missed",
+      "value": "801000000040",
+      "severity": 1.0
+    },
+    {
+      "id": "SYN-040-HI",
+      "split": "holdout",
+      "language": "hindi",
+      "task": "account",
+      "error": "missed",
+      "value": "801000000040",
+      "severity": 1.0
+    },
+    {
+      "id": "SYN-040-HI",
+      "split": "holdout",
+      "language": "hindi",
+      "task": "person",
+      "error": "missed",
+      "value": "ramesh sinh",
+      "severity": 1.0
+    },
+    {
+      "id": "SYN-040-HI",
+      "split": "holdout",
+      "language": "hindi",
+      "task": "phone",
+      "error": "missed",
+      "value": "9100000040",
+      "severity": 1.0
+    },
+    {
+      "id": "SYN-040-MI",
+      "split": "holdout",
+      "language": "mixed",
+      "task": "account",
+      "error": "missed",
+      "value": "801000000040",
+      "severity": 1.0
+    },
+    {
+      "id": "SYN-041-EN",
+      "split": "holdout",
+      "language": "english",
+      "task": "account",
+      "error": "missed",
+      "value": "801000000041",
+      "severity": 1.0
+    },
+    {
+      "id": "SYN-041-HI",
+      "split": "holdout",
+      "language": "hindi",
+      "task": "account",
+      "error": "missed",
+      "value": "801000000041",
+      "severity": 1.0
+    },
+    {
+      "id": "SYN-041-HI",
+      "split": "holdout",
+      "language": "hindi",
+      "task": "person",
+      "error": "missed",
+      "value": "rajesh sinh",
+      "severity": 1.0
+    },
+    {
+      "id": "SYN-041-HI",
+      "split": "holdout",
+      "language": "hindi",
+      "task": "phone",
+      "error": "missed",
+      "value": "9100000041",
+      "severity": 1.0
+    }
+  ]
+}

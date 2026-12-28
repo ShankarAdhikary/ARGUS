@@ -180,6 +180,8 @@ See [docs/OPERATIONS_FEATURES.md](docs/OPERATIONS_FEATURES.md) for accounts, mer
 
 ## Tests
 
+Synthetic FIR extraction and name-resolution labels, offline metrics, holdout results and the 20 highest-ranked errors: [Phase 1 accuracy baseline](ARGUS-Pipeline/data/evaluation/README.md).
+
 Frontend: `cd ARGUS-Frontend && npm run test:unit` (dashboard filters, pattern timeline, theme and colour contrast; also run by `npm run build`).
 
 Backend:

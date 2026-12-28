@@ -29,6 +29,7 @@ import inbox
 import revocation
 from audit import log_action, verify_chain
 from indic_text import canonical_name
+from resolve_scoring import score_name_candidate
 from scoping import SUSPECT_IN_SCOPE, node_in_scope
 from wsrs import WS_NETWORKS, WS_TERMS
 from request_context import CROSS_JURISDICTION_ROLES
@@ -765,29 +766,10 @@ async def resolve_check(name: str, current_user: dict = Depends(get_current_user
     scored = []
     # Names are compared on their script-independent canonical form first ("रमेश" == "Ramesh" == "RAMESH"), and on the
     # raw lowercase spelling as well so plain Latin behaviour is never worse than before.
-    name_key = canonical_name(name)
     for candidate in candidates:
-        if candidate.lower() == name.lower():
-            continue
-        candidate_key = canonical_name(candidate)
-        same_canonical = bool(name_key) and name_key == candidate_key
-        similarity = max(
-            fuzz.ratio(name.lower(), candidate.lower()),
-            fuzz.ratio(name_key, candidate_key) if name_key and candidate_key else 0,
-        ) / 100.0
-        if similarity > 0.5:
-            rounded = round(similarity, 2)
-            scored.append(
-                {
-                    "candidate": candidate,
-                    "similarity": rounded,
-                    "match_type": "transliteration_match" if same_canonical else "fuzzy_name",
-                    "canonical": candidate_key,
-                    "resolution": "review",
-                    "suggested": "merge" if rounded >= 0.92 else "possible_match",
-                    "label": "investigative lead — verify before use",
-                }
-            )
+        suggestion = score_name_candidate(name, candidate)
+        if suggestion is not None:
+            scored.append(suggestion)
     scored.sort(key=lambda x: x["similarity"], reverse=True)
     log_action(current_user, action="resolve_check", resource=f"name:{name}")
     return scored[:10]
