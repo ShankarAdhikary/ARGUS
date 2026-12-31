@@ -1,7 +1,7 @@
 # --- Stage 1: SourceAFIS (Java, Apache-2.0) and its transitive jars, resolved by Maven from Maven Central ---------------
 # Every jar is pinned by SHA-256 in vendor/sourceafis/jars.sha256; the build fails if anything differs, so a compromised
 # or changed artifact cannot slip into the image. To upgrade: edit vendor/sourceafis/pom.xml, rebuild, refresh the hashes.
-FROM maven:3.9-eclipse-temurin-17 AS sourceafis-jars
+FROM maven:3.10.2-eclipse-temurin-27 AS sourceafis-jars
 WORKDIR /w
 COPY vendor/sourceafis/pom.xml vendor/sourceafis/jars.sha256 ./
 RUN mvn -q -B dependency:copy-dependencies -DoutputDirectory=/out -DincludeScope=runtime \
