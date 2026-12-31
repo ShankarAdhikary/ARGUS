@@ -1,0 +1,410 @@
+{
+  "split": "all",
+  "fir_count": 150,
+  "name_pair_count": 300,
+  "cloud_ai": "disabled",
+  "indic_ner": "disabled",
+  "methods": {
+    "regex_fallback": 150
+  },
+  "by_language": {
+    "english": {
+      "person": {
+        "tp": 50,
+        "fp": 0,
+        "fn": 5,
+        "precision": 1.0,
+        "recall": 0.9091,
+        "f1": 0.9524
+      },
+      "phone": {
+        "tp": 50,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "account": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 50,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "legal_section": {
+        "tp": 50,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "name_resolution": {
+        "tp": 50,
+        "fp": 18,
+        "fn": 0,
+        "precision": 0.7353,
+        "recall": 1.0,
+        "f1": 0.8475
+      }
+    },
+    "hindi": {
+      "person": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 50,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "phone": {
+        "tp": 50,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "account": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 50,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "legal_section": {
+        "tp": 50,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "name_resolution": {
+        "tp": 40,
+        "fp": 10,
+        "fn": 10,
+        "precision": 0.8,
+        "recall": 0.8,
+        "f1": 0.8
+      }
+    },
+    "mixed": {
+      "person": {
+        "tp": 50,
+        "fp": 0,
+        "fn": 5,
+        "precision": 1.0,
+        "recall": 0.9091,
+        "f1": 0.9524
+      },
+      "phone": {
+        "tp": 50,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "account": {
+        "tp": 0,
+        "fp": 0,
+        "fn": 50,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0
+      },
+      "legal_section": {
+        "tp": 50,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0
+      },
+      "name_resolution": {
+        "tp": 50,
+        "fp": 16,
+        "fn": 0,
+        "precision": 0.7576,
+        "recall": 1.0,
+        "f1": 0.8621
+      }
+    }
+  },
+  "overall": {
+    "person": {
+      "tp": 100,
+      "fp": 0,
+      "fn": 60,
+      "precision": 1.0,
+      "recall": 0.625,
+      "f1": 0.7692
+    },
+    "phone": {
+      "tp": 150,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "account": {
+      "tp": 0,
+      "fp": 0,
+      "fn": 150,
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0
+    },
+    "legal_section": {
+      "tp": 150,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "name_resolution": {
+      "tp": 140,
+      "fp": 44,
+      "fn": 10,
+      "precision": 0.7609,
+      "recall": 0.9333,
+      "f1": 0.8383
+    }
+  },
+  "error_count": 264,
+  "error_breakdown": {
+    "account:missed": 150,
+    "name_resolution:false_merge_suggestion": 44,
+    "name_resolution:missed_match": 10,
+    "person:missed": 60
+  },
+  "error_ranking": "False merge suggestions first (highest similarity), then missed matches, then extraction misses/spurious values; ties by ID.",
+  "worst_20_errors": [
+    {
+      "id": "PAIR-004-english-different",
+      "split": "development",
+      "language": "english",
+      "task": "name_resolution",
+      "error": "false_merge_suggestion",
+      "query": "Amit Kumar",
+      "candidate": "Amita Kumar",
+      "similarity": 0.95,
+      "severity": 2.95
+    },
+    {
+      "id": "PAIR-004-hindi-different",
+      "split": "development",
+      "language": "hindi",
+      "task": "name_resolution",
+      "error": "false_merge_suggestion",
+      "query": "अमित कुमार",
+      "candidate": "Amita Kumar",
+      "similarity": 0.95,
+      "severity": 2.95
+    },
+    {
+      "id": "PAIR-004-mixed-different",
+      "split": "development",
+      "language": "mixed",
+      "task": "name_resolution",
+      "error": "false_merge_suggestion",
+      "query": "Amitt Kumar",
+      "candidate": "Amita Kumar",
+      "similarity": 0.95,
+      "severity": 2.95
+    },
+    {
+      "id": "PAIR-005-english-different",
+      "split": "development",
+      "language": "english",
+      "task": "name_resolution",
+      "error": "false_merge_suggestion",
+      "query": "Amita Kumar",
+      "candidate": "Amit Kumar",
+      "similarity": 0.95,
+      "severity": 2.95
+    },
+    {
+      "id": "PAIR-005-hindi-different",
+      "split": "development",
+      "language": "hindi",
+      "task": "name_resolution",
+      "error": "false_merge_suggestion",
+      "query": "अमिता कुमार",
+      "candidate": "Amit Kumar",
+      "similarity": 0.95,
+      "severity": 2.95
+    },
+    {
+      "id": "PAIR-005-mixed-different",
+      "split": "development",
+      "language": "mixed",
+      "task": "name_resolution",
+      "error": "false_merge_suggestion",
+      "query": "Amitaa Kumar",
+      "candidate": "Amit Kumar",
+      "similarity": 0.95,
+      "severity": 2.95
+    },
+    {
+      "id": "PAIR-044-english-different",
+      "split": "holdout",
+      "language": "english",
+      "task": "name_resolution",
+      "error": "false_merge_suggestion",
+      "query": "Amit Singh",
+      "candidate": "Amita Singh",
+      "similarity": 0.95,
+      "severity": 2.95
+    },
+    {
+      "id": "PAIR-044-mixed-different",
+      "split": "holdout",
+      "language": "mixed",
+      "task": "name_resolution",
+      "error": "false_merge_suggestion",
+      "query": "Amitt Singh",
+      "candidate": "Amita Singh",
+      "similarity": 0.95,
+      "severity": 2.95
+    },
+    {
+      "id": "PAIR-045-english-different",
+      "split": "holdout",
+      "language": "english",
+      "task": "name_resolution",
+      "error": "false_merge_suggestion",
+      "query": "Amita Singh",
+      "candidate": "Amit Singh",
+      "similarity": 0.95,
+      "severity": 2.95
+    },
+    {
+      "id": "PAIR-045-mixed-different",
+      "split": "holdout",
+      "language": "mixed",
+      "task": "name_resolution",
+      "error": "false_merge_suggestion",
+      "query": "Amitaa Singh",
+      "candidate": "Amit Singh",
+      "similarity": 0.95,
+      "severity": 2.95
+    },
+    {
+      "id": "PAIR-014-english-different",
+      "split": "development",
+      "language": "english",
+      "task": "name_resolution",
+      "error": "false_merge_suggestion",
+      "query": "Amit Das",
+      "candidate": "Amita Das",
+      "similarity": 0.94,
+      "severity": 2.94
+    },
+    {
+      "id": "PAIR-014-hindi-different",
+      "split": "development",
+      "language": "hindi",
+      "task": "name_resolution",
+      "error": "false_merge_suggestion",
+      "query": "अमित दास",
+      "candidate": "Amita Das",
+      "similarity": 0.94,
+      "severity": 2.94
+    },
+    {
+      "id": "PAIR-014-mixed-different",
+      "split": "development",
+      "language": "mixed",
+      "task": "name_resolution",
+      "error": "false_merge_suggestion",
+      "query": "Amitt Das",
+      "candidate": "Amita Das",
+      "similarity": 0.94,
+      "severity": 2.94
+    },
+    {
+      "id": "PAIR-015-english-different",
+      "split": "development",
+      "language": "english",
+      "task": "name_resolution",
+      "error": "false_merge_suggestion",
+      "query": "Amita Das",
+      "candidate": "Amit Das",
+      "similarity": 0.94,
+      "severity": 2.94
+    },
+    {
+      "id": "PAIR-015-hindi-different",
+      "split": "development",
+      "language": "hindi",
+      "task": "name_resolution",
+      "error": "false_merge_suggestion",
+      "query": "अमिता दास",
+      "candidate": "Amit Das",
+      "similarity": 0.94,
+      "severity": 2.94
+    },
+    {
+      "id": "PAIR-015-mixed-different",
+      "split": "development",
+      "language": "mixed",
+      "task": "name_resolution",
+      "error": "false_merge_suggestion",
+      "query": "Amitaa Das",
+      "candidate": "Amit Das",
+      "similarity": 0.94,
+      "severity": 2.94
+    },
+    {
+      "id": "PAIR-024-english-different",
+      "split": "development",
+      "language": "english",
+      "task": "name_resolution",
+      "error": "false_merge_suggestion",
+      "query": "Amit Sen",
+      "candidate": "Amita Sen",
+      "similarity": 0.94,
+      "severity": 2.94
+    },
+    {
+      "id": "PAIR-024-hindi-different",
+      "split": "development",
+      "language": "hindi",
+      "task": "name_resolution",
+      "error": "false_merge_suggestion",
+      "query": "अमित सेन",
+      "candidate": "Amita Sen",
+      "similarity": 0.94,
+      "severity": 2.94
+    },
+    {
+      "id": "PAIR-024-mixed-different",
+      "split": "development",
+      "language": "mixed",
+      "task": "name_resolution",
+      "error": "false_merge_suggestion",
+      "query": "Amitt Sen",
+      "candidate": "Amita Sen",
+      "similarity": 0.94,
+      "severity": 2.94
+    },
+    {
+      "id": "PAIR-025-english-different",
+      "split": "development",
+      "language": "english",
+      "task": "name_resolution",
+      "error": "false_merge_suggestion",
+      "query": "Amita Sen",
+      "candidate": "Amit Sen",
+      "similarity": 0.94,
+      "severity": 2.94
+    }
+  ]
+}

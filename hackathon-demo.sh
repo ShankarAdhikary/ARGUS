@@ -37,22 +37,24 @@ fi
 
 if [[ ! -f "${FRONTEND_DIR}/.env.local" ]]; then
   cat > "${FRONTEND_DIR}/.env.local" <<'EOF'
-VITE_API_BASE_URL=https://localhost
-VITE_DEMO_MODE=true
-VITE_SHOW_DEMO_ACCOUNTS=true
+VITE_API_BASE_URL=
 EOF
   echo "Created ARGUS-Frontend/.env.local for the synthetic demo."
 fi
 
 echo "[2/5] Building the presentation frontend..."
-(cd "${FRONTEND_DIR}" && npm ci && npm run build)
+(cd "${FRONTEND_DIR}" && npm ci && VITE_API_BASE_URL= npm run build)
 
 echo "[3/5] Starting ARGUS..."
 (cd "${ROOT_DIR}" && docker compose up -d --build)
+published="$(docker compose --project-directory "${ROOT_DIR}" -f "${ROOT_DIR}/docker-compose.yml" port nginx 443)"
+port="${published##*:}"
+DEMO_URL="https://localhost"
+if [[ "${port}" =~ ^[0-9]+$ && "${port}" != "443" ]]; then DEMO_URL="https://localhost:${port}"; fi
 
 echo "[4/5] Waiting for the API..."
 for attempt in {1..60}; do
-  if curl -ksf https://localhost/health >/dev/null 2>&1; then
+  if curl -ksf "${DEMO_URL}/health" >/dev/null 2>&1; then
     break
   fi
   if [[ "${attempt}" -eq 60 ]]; then
@@ -65,14 +67,14 @@ done
 echo "[5/5] Loading the deterministic synthetic dataset..."
 (cd "${PIPELINE_DIR}" && bash scripts/seed_demo.sh)
 
-echo "Running live smoke checks..."
-(cd "${ROOT_DIR}" && bash scripts/demo-smoke.sh)
+echo "Running live readiness checks..."
+(cd "${ROOT_DIR}" && ARGUS_BASE_URL="${DEMO_URL}" bash scripts/demo-readiness.sh)
 
-cat <<'EOF'
+cat <<EOF
 
 ARGUS is ready for demonstration.
 
-Open:        https://localhost
+Open:        ${DEMO_URL}
 Investigator: INV001 / demo123
 Analyst:      ANL001 / demo123
 Supervisor:   SUP001 / demo123

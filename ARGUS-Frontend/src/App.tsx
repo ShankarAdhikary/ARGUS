@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import Nav from "./components/Nav";
 import GeographicRisk from "./pages/GeographicRisk";
@@ -6,9 +6,11 @@ import { AuthProvider, ProtectedRoute, useAuth } from "./lib/auth";
 import Home from "./pages/Home";
 import Login from "./pages/Login";
 import AuthCallback from "./pages/AuthCallback";
-import DemoWalkthrough from "./components/DemoWalkthrough";
-import DemoScenario from "./components/DemoScenario";
-import DemoReadiness from "./components/DemoReadiness";
+import WorkspaceBar from "./components/WorkspaceBar";
+import NotFound from "./pages/NotFound";
+import ErrorBoundary from "./components/ErrorBoundary";
+import QuickSwitcher from "./components/QuickSwitcher";
+import { useT } from "./i18n";
 
 const Saved = lazy(() => import("./pages/Saved"));
 const MergeQueue = lazy(() => import("./pages/MergeQueue"));
@@ -38,6 +40,17 @@ function RedirectToLogin() {
 
 function AppShell() {
   const { user } = useAuth();
+  const t = useT();
+  const location = useLocation();
+  const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
+  const [sidebarHidden, setSidebarHidden] = useState(() => {
+    try { return localStorage.getItem("argus.sidebar.hidden") === "true"; }
+    catch { return false; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem("argus.sidebar.hidden", String(sidebarHidden)); }
+    catch { /* The choice still works for this tab when storage is unavailable. */ }
+  }, [sidebarHidden]);
   if (!user) {
     return (
       <Routes>
@@ -49,20 +62,14 @@ function AppShell() {
     );
   }
   return (
-    <div className="app-shell">
-      <Nav />
+    <div className={`app-shell${sidebarHidden ? " sidebar-hidden" : ""}`}>
+      <a className="skip-link" href="#workspace-content">{t("nav.skip_content")}</a>
+      <Nav hidden={sidebarHidden} />
       <div className="main-area">
-        {import.meta.env.VITE_DEMO_MODE === "true" && (
-          <>
-            <div className="demo-banner" role="status">
-              <strong>Hackathon demo</strong>
-              <span>All records shown here are synthetic. ARGUS surfaces investigative leads; officers verify every result against source records.</span>
-            </div>
-            <DemoScenario />
-            <DemoReadiness />
-          </>
-        )}
-        <Suspense fallback={<main><p className="hint" style={{ marginTop: 60, textAlign: "center" }}>Loading…</p></main>}>
+        <WorkspaceBar sidebarHidden={sidebarHidden} onToggleSidebar={() => setSidebarHidden((value) => !value)} onOpenQuickSwitcher={() => setQuickSwitcherOpen(true)} />
+        <div id="workspace-content" tabIndex={-1}>
+        <ErrorBoundary key={location.pathname} label="this page" fullPage>
+        <Suspense fallback={<main><div className="card" aria-busy="true"><div className="skeleton-row" /><div className="skeleton-row" /></div></main>}>
           <Routes>
             <Route path="/login" element={<Navigate to="/" replace />} />
             <Route path="/" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
@@ -86,11 +93,13 @@ function AppShell() {
             <Route path="/ingestion" element={<ProtectedRoute><Ingestion /></ProtectedRoute>} />
             <Route path="/security" element={<ProtectedRoute><Security /></ProtectedRoute>} />
             <Route path="/admin" element={<ProtectedRoute roles={["admin"]}><Admin /></ProtectedRoute>} />
-            <Route path="*" element={<Navigate to="/" replace />} />
+            <Route path="*" element={<NotFound />} />
           </Routes>
         </Suspense>
+        </ErrorBoundary>
+        </div>
       </div>
-      <DemoWalkthrough />
+      <QuickSwitcher open={quickSwitcherOpen} onOpen={() => setQuickSwitcherOpen(true)} onClose={() => setQuickSwitcherOpen(false)} />
     </div>
   );
 }

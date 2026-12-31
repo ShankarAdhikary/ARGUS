@@ -1,7 +1,8 @@
 import { ChangeEvent, FormEvent, useCallback, useEffect, useState } from "react";
 import PageHeader from "../components/PageHeader";
 import VoiceFir from "../components/VoiceFir";
-import { ApiError, getJob, health, importCaseCsv, ingestDataset, ingestText, ocrCaseScan, resolveCheck, resolveDecision } from "../lib/api";
+import { ApiError, getJob, health, importCaseCsv, ingestDataset, ingestText, ocrCaseScan, reviewFirFields, resolveCheck, resolveDecision } from "../lib/api";
+import type { FirReviewedLine } from "../lib/api";
 import type { ResolveCandidate } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import type { ApiRecord } from "../types";
@@ -10,19 +11,23 @@ import { useT } from "../i18n";
 export default function Ingestion() {
   const t = useT();
   const { user } = useAuth();
-  // The server only lets these roles load data; analysts can still check aliases and job status.
+  // Scans can be reviewed by case investigators. Shared-index batch writes need state-level scope.
   const canIngest = user?.role !== "analyst";
+  const canBatchIngest = Boolean(user && ["admin", "supervisor"].includes(user.role) && ["National", "State HQ"].includes(user.jurisdiction));
   const [status, setStatus] = useState<{ status: string; dependencies: Record<string, boolean> } | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [caseId, setCaseId] = useState("");
+  const [caseJustification, setCaseJustification] = useState("");
   const [scanFile, setScanFile] = useState<File | null>(null);
   const [scanLanguage, setScanLanguage] = useState("eng+hin+ben");
+  const [reviewLines, setReviewLines] = useState<FirReviewedLine[]>([]);
+  const [reviewConfirmed, setReviewConfirmed] = useState(false);
   const [csvFile, setCsvFile] = useState<File | null>(null);
   const [csvKind, setCsvKind] = useState<"cdr" | "bank">("cdr");
-  const [sourceId, setSourceId] = useState("FIR-2026-001");
-  const [text, setText] = useState("FIR-2026-001 states that Suspect Vikram Singh used mobile 9999988888 near Central Bus Terminal.");
+  const [sourceId, setSourceId] = useState("");
+  const [text, setText] = useState("");
   const [jobId, setJobId] = useState("");
-  const [resolveName, setResolveName] = useState("Vikram Sinh");
+  const [resolveName, setResolveName] = useState("");
   const [candidates, setCandidates] = useState<ResolveCandidate[] | null>(null);
   const [decided, setDecided] = useState<Record<string, string>>({});
   const [result, setResult] = useState<ApiRecord | null>(null);
@@ -45,6 +50,11 @@ export default function Ingestion() {
     try {
       const data = await action();
       setResult(data);
+      if (Array.isArray(data.lines) && typeof data.source_file_id === "string") {
+        setReviewLines((data.lines as Array<{ page: number; line: number; text: string }>).map((line) =>
+          ({ page: line.page, line: line.line, text: line.text, field: null })));
+        setReviewConfirmed(false);
+      }
       const returnedJob = data.job_id;
       if (typeof returnedJob === "string") setJobId(returnedJob);
     } catch (err) {
@@ -58,12 +68,22 @@ export default function Ingestion() {
   function uploadDataset(event: FormEvent) {
     event.preventDefault();
     if (!file) { setError("Choose a FIR or CDR JSON file first."); return; }
-    void run(() => ingestDataset(file));
+    void run(() => ingestDataset(file, caseId || undefined, caseJustification || undefined));
   }
 
   function extractText(event: FormEvent) {
     event.preventDefault();
     void run(() => ingestText(sourceId, text));
+  }
+
+  function updateReview(index: number, patch: Partial<FirReviewedLine>) {
+    setReviewLines((current) => current.map((line, i) => i === index ? { ...line, ...patch } : line));
+  }
+
+  function submitReview(event: FormEvent) {
+    event.preventDefault();
+    if (!reviewConfirmed || !result || typeof result.source_file_id !== "string" || typeof result.file_sha256 !== "string") return;
+    void run(() => reviewFirFields(caseId, result.source_file_id as string, result.file_sha256 as string, reviewLines, caseJustification || undefined));
   }
 
   async function checkResolve(event: FormEvent) {
@@ -98,7 +118,7 @@ export default function Ingestion() {
 
       {!canIngest && (
         <p className="login-notice warn" role="status">
-          Your role (analyst) can't upload or extract data — ask an investigator or supervisor to ingest it. You can still check aliases and job status below.
+          Analysts can check aliases and job status. Ask an investigator, supervisor or admin to review source material.
         </p>
       )}
 
@@ -123,12 +143,13 @@ export default function Ingestion() {
         <section className="card">
           <span className="section-label">Case attachment</span>
           <label>Case ID<input value={caseId} onChange={(event) => setCaseId(event.target.value)} placeholder="Existing case ID" /></label>
+          <label>Access reason for sensitive case (if required)<input value={caseJustification} onChange={(event) => setCaseJustification(event.target.value)} maxLength={1000} /></label>
           <p className="hint">Scans and CSV statements are attached to an accessible case. Review OCR against the original scan before using it.</p>
         </section>
         <section className="card">
           <span className="section-label">Offline OCR</span>
           <h2>Read a scanned FIR</h2>
-          <form onSubmit={(event) => { event.preventDefault(); if (scanFile && caseId) void run(() => ocrCaseScan(scanFile, caseId, scanLanguage)); }}>
+          <form onSubmit={(event) => { event.preventDefault(); if (scanFile && caseId) void run(() => ocrCaseScan(scanFile, caseId, scanLanguage, caseJustification || undefined)); }}>
             <fieldset disabled={!canIngest || busy} className="bare-fieldset">
               <input aria-label="FIR scan" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" onChange={(event) => setScanFile(event.target.files?.[0] ?? null)} />
               <label>OCR language<select value={scanLanguage} onChange={(event) => setScanLanguage(event.target.value)}>
@@ -141,20 +162,20 @@ export default function Ingestion() {
         <section className="card">
           <span className="section-label">Statement import</span>
           <h2>Import CDR or bank CSV</h2>
-          <form onSubmit={(event) => { event.preventDefault(); if (csvFile && caseId) void run(() => importCaseCsv(csvFile, caseId, csvKind)); }}>
-            <fieldset disabled={user?.role !== "admin" && user?.role !== "supervisor" || busy} className="bare-fieldset">
+          <form onSubmit={(event) => { event.preventDefault(); if (csvFile && caseId) void run(() => importCaseCsv(csvFile, caseId, csvKind, caseJustification || undefined)); }}>
+            <fieldset disabled={!canBatchIngest || busy} className="bare-fieldset">
               <input aria-label="CDR or bank CSV" type="file" accept=".csv,text/csv" onChange={(event) => setCsvFile(event.target.files?.[0] ?? null)} />
               <label>Format<select value={csvKind} onChange={(event) => setCsvKind(event.target.value as "cdr" | "bank")}><option value="cdr">Call detail records</option><option value="bank">Bank transactions</option></select></label>
               <button disabled={!csvFile || !caseId || busy}>Validate and queue</button>
             </fieldset>
           </form>
-          <p className="hint">State-level supervisor or admin only. The whole file is rejected if a row is invalid; errors include row numbers.</p>
+          <p className="hint">State HQ or National supervisor/admin only. Up to 10,000 rows; invalid rows reject the whole file.</p>
         </section>
         {/* Structured data */}
         <section className="card">
           <span className="section-label">01 · Structured data</span>
           <h2>Queue FIR or CDR JSON</h2>
-          <form onSubmit={uploadDataset}><fieldset disabled={!canIngest || busy} className="bare-fieldset">
+          <form onSubmit={uploadDataset}><fieldset disabled={!canBatchIngest || busy} className="bare-fieldset">
             <input
               aria-label="FIR or CDR JSON file"
               type="file"
@@ -163,7 +184,7 @@ export default function Ingestion() {
             />
             <button disabled={busy || !file}>Queue dataset</button>
           </fieldset></form>
-          <p className="hint" style={{ marginTop: 8 }}>Use <code>sample_firs.json</code> / <code>sample_cdrs.json</code> from ARGUS-Pipeline/data/samples.</p>
+          <p className="hint">Upload a JSON array (100 MB default limit). Include FIR, CDR, financial or surveillance in the filename. State HQ or National supervisor/admin only.</p>
         </section>
 
         {/* Zero-shot extraction */}
@@ -171,9 +192,9 @@ export default function Ingestion() {
           <span className="section-label">02 · Zero-shot extraction</span>
           <h2>Extract messy narrative</h2>
           {canIngest && <VoiceFir onUseTranscript={(t) => setText(t)} />}
-          <form onSubmit={extractText}><fieldset disabled={!canIngest || busy} className="bare-fieldset">
-            <label>Source ID<input value={sourceId} onChange={(event) => setSourceId(event.target.value)} /></label>
-            <label>Investigative text<textarea rows={4} value={text} onChange={(event) => setText(event.target.value)} /></label>
+          <form onSubmit={extractText}><fieldset disabled={!canBatchIngest || busy} className="bare-fieldset">
+            <label>Source ID<input value={sourceId} onChange={(event) => setSourceId(event.target.value)} required /></label>
+            <label>Investigative text<textarea rows={4} value={text} onChange={(event) => setText(event.target.value)} required /></label>
             <button disabled={busy}>Extract candidates</button>
           </fieldset></form>
           <p className="hint" style={{ marginTop: 8 }}>Uses Groq when configured; otherwise deterministic regex fallback.</p>
@@ -184,7 +205,7 @@ export default function Ingestion() {
           <span className="section-label">03 · Entity resolution check</span>
           <h2>Fuzzy alias match</h2>
           <form onSubmit={checkResolve}>
-            <label>Candidate name<input value={resolveName} onChange={(event) => setResolveName(event.target.value)} /></label>
+            <label>Candidate name<input value={resolveName} onChange={(event) => setResolveName(event.target.value)} required /></label>
             <button disabled={busy}>Check for aliases</button>
           </form>
           {candidates && (
@@ -222,11 +243,23 @@ export default function Ingestion() {
       {result && (
         <section className="result" style={{ marginTop: 16 }}>
           <h3>Pipeline response</h3>
-          {Array.isArray(result.lines) ? <div>
-            <p className="hint">OCR is unverified. Compare each line with the stored scan before using its text.</p>
-            <ol>{(result.lines as Array<{ page: number; line: number; text: string; confidence: number }>).map((line) =>
-              <li key={`${line.page}-${line.line}`}>Page {line.page}, line {line.line} · OCR confidence {Math.round(line.confidence * 100)}%: {line.text}</li>)}</ol>
-          </div> : <pre>{JSON.stringify(result, null, 2)}</pre>}
+          {Array.isArray(result.lines) ? <form onSubmit={submitReview}>
+            <p className="hint">Compare every OCR line with the scan. Correct its text and choose a field only when the line contains that field. Suggestions are unverified.</p>
+            <ol>{(result.lines as Array<{ page: number; line: number; text: string; confidence: number }>).map((line, index) => {
+              const suggestion = (result.field_suggestions as Array<{ field: string | null; score: number }> | undefined)?.[index];
+              return <li key={`${line.page}-${line.line}`} style={{ marginBottom: 12 }}>
+                <span>Page {line.page}, line {line.line} · OCR confidence {Math.round(line.confidence * 100)}%</span>
+                {suggestion?.field && <span className="hint"> · Unverified model suggestion: {suggestion.field.replace("_", " ")}</span>}
+                <label>Corrected text<input value={reviewLines[index]?.text ?? ""} onChange={(event) => updateReview(index, { text: event.target.value })} maxLength={500} required /></label>
+                <label>Verified field<select value={reviewLines[index]?.field ?? ""} onChange={(event) => updateReview(index, { field: event.target.value || null })}>
+                  <option value="">Other / no target field</option><option value="police_station">Police station</option>
+                  <option value="year">Year</option><option value="statutes">Statutes</option><option value="complainant">Complainant</option>
+                </select></label>
+              </li>;
+            })}</ol>
+            <label><input type="checkbox" checked={reviewConfirmed} onChange={(event) => setReviewConfirmed(event.target.checked)} /> I checked every line against the scan</label>
+            <button disabled={!canIngest || busy || !reviewConfirmed || reviewLines.some((line) => !line.text.trim())}>Save review and evaluate model update</button>
+          </form> : <pre>{JSON.stringify(result, null, 2)}</pre>}
         </section>
       )}
     </main>

@@ -1,6 +1,5 @@
 import { ChangeEvent, FormEvent, useState } from "react";
 import PageHeader from "../components/PageHeader";
-import ConfidencePill from "../components/ConfidencePill";
 import { biometricHunt, biometricUnifiedEnroll } from "../lib/api";
 import { useT } from "../i18n";
 
@@ -15,7 +14,7 @@ export default function Hunt() {
   const [enrollFile, setEnrollFile] = useState<File | null>(null);
   const [fields, setFields] = useState({ fir_id: "", accused: "", mobile: "", aadhaar: "", dob: "", history: "", prison: "" });
   const [enrollBusy, setEnrollBusy] = useState(false);
-  const [enrollStatus, setEnrollStatus] = useState("");
+  const [enrollStatus, setEnrollStatus] = useState<{ ok: boolean; message: string } | null>(null);
 
   function onHuntFile(e: ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0] ?? null;
@@ -45,14 +44,17 @@ export default function Hunt() {
     event.preventDefault();
     if (!enrollFile) return;
     setEnrollBusy(true);
-    setEnrollStatus("");
+    setEnrollStatus(null);
     try {
-      await biometricUnifiedEnroll(fields, enrollFile);
-      setEnrollStatus("Profile enrolled across face index, search index, and graph.");
+      const result = await biometricUnifiedEnroll(fields, enrollFile);
+      if (result.status !== "success") {
+        throw new Error(typeof result.message === "string" ? result.message : "Enrollment failed.");
+      }
+      setEnrollStatus({ ok: true, message: "Profile enrolled across face index, search index, and graph." });
       setFields({ fir_id: "", accused: "", mobile: "", aadhaar: "", dob: "", history: "", prison: "" });
       setEnrollFile(null);
     } catch (err) {
-      setEnrollStatus(err instanceof Error ? err.message : "Enrollment failed.");
+      setEnrollStatus({ ok: false, message: err instanceof Error ? err.message : "Enrollment failed." });
     } finally {
       setEnrollBusy(false);
     }
@@ -80,10 +82,10 @@ export default function Hunt() {
               style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 10, cursor: "pointer" }}
             >
               {huntPreview ? (
-                <img src={huntPreview} alt="Selected" style={{ width: 160, height: 160, objectFit: "cover", borderRadius: "var(--radius-md)", border: "1px solid var(--border-hot)" }} />
+                <img src={huntPreview} alt="Selected face image for comparison" style={{ width: 160, height: 160, objectFit: "cover", borderRadius: "var(--radius-md)", border: "1px solid var(--border-2)" }} />
               ) : (
                 <>
-                  <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="var(--text-3)" strokeWidth="1.5" strokeLinecap="round">
+                  <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="var(--text-3)" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
                     <rect x="3" y="3" width="18" height="18" rx="3"/>
                     <circle cx="9" cy="9" r="2"/>
                     <path d="M21 15l-5-5L5 21"/>
@@ -92,7 +94,7 @@ export default function Hunt() {
                   <span className="hint">{t("hunt.upload_hint")}</span>
                 </>
               )}
-              <input id="hunt-file-input" type="file" accept="image/*" onChange={onHuntFile} style={{ display: "none" }} />
+              <input id="hunt-file-input" type="file" accept="image/*" onChange={onHuntFile} />
             </label>
             <button disabled={huntBusy || !huntFile} style={{ width: "100%", justifyContent: "center" }}>
               {huntBusy ? t("hunt.matching") : t("hunt.run_hunt")}
@@ -109,8 +111,8 @@ export default function Hunt() {
                   <>
                     <svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="var(--green)" strokeWidth="1.8" strokeLinecap="round"><path d="M2 8l4 4 8-8"/></svg>
                     <div>
-                      <p style={{ margin: 0, fontWeight: 800, color: "var(--green)" }}>{t("hunt.match_found")}</p>
-                      <ConfidencePill confidence={(huntResult.confidence_score ?? 0) / 100} />
+                      <p style={{ margin: 0, fontWeight: 800, color: "var(--green)" }}>Possible face lead — verify manually</p>
+                      <span className="hint">Similarity score: {((huntResult.confidence_score ?? 0) / 100).toFixed(3)} (uncalibrated; not a probability)</span>
                     </div>
                   </>
                 ) : (
@@ -157,7 +159,7 @@ export default function Hunt() {
             {enrollBusy && <p className="hint" role="status" style={{ marginTop: 8 }}>Building the face profile — usually 5–15 seconds.</p>}
           </form>
           {enrollStatus && (
-            <p className={enrollStatus.includes("failed") ? "error" : "success-msg"} style={{ marginTop: 10 }}>{enrollStatus}</p>
+            <p className={enrollStatus.ok ? "success-msg" : "error"} style={{ marginTop: 10 }}>{enrollStatus.message}</p>
           )}
         </section>
       </div>

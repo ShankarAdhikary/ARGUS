@@ -1,5 +1,7 @@
 # Synthetic FIR accuracy baseline (Phase 1)
 
+**Historical baseline:** The saved result JSON files below predate the 31 December 2026 fallback and name-suggestion changes. They are preserved for comparison and must not be presented as scores for the current code. See the [current local verification](../../../docs/reports/local-verification-2026-12-31.md).
+
 This folder contains **fictional, authored test cases only**. The names, FIR IDs, phones and accounts are generated fixtures; no case record or personal data was copied from a source. The 150 FIRs are in [`firs.jsonl`](firs.jsonl), and the 300 explicit same-person/different-person labels are in [`name_pairs.jsonl`](name_pairs.jsonl). Each FIR has a language label, identity ID, split, text and gold person, phone, account and legal section values. Please review these labels before treating the numbers as a baseline.
 
 There are 50 fictional identities, each with an English, Hindi and mixed-script FIR. English and mixed FIRs include spelling variants or aliases; Hindi FIRs use the Hindi spelling. Each identity also has one deliberately similar, different-person comparator. The first 40 identities (120 FIRs) are the development split; the last 10 (30 FIRs) are the **holdout**, with no identity shared across splits. The holdout was not used to change extraction or resolution thresholds. The templates are repetitive and the holdout is only a check on these templates, not an independent real-world sample.
@@ -20,7 +22,7 @@ Each FIR contributes a set of unique normalized values per field. Person names u
 
 ## Measured offline baseline
 
-These are measurements from the committed fixtures and current offline code, not target values. Full counts, per-language metrics and the 20 highest-ranked errors are in [`results_all.json`](results_all.json); separate split results are in [`results_development.json`](results_development.json) and [`results_holdout.json`](results_holdout.json).
+These are historical measurements from the committed fixtures and the earlier offline code, not target values. Full counts, per-language metrics and the 20 highest-ranked errors are in [`results_all.json`](results_all.json); separate split results are in [`results_development.json`](results_development.json) and [`results_holdout.json`](results_holdout.json).
 
 | Task | All: precision / recall / F1 | Holdout: precision / recall / F1 |
 |---|---:|---:|

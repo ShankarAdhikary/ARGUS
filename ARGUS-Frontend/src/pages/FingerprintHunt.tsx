@@ -90,7 +90,7 @@ function MatchPanel() {
       <form onSubmit={run}>
         <label className="hunt-dropzone" htmlFor="fp-match-input" style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 10, cursor: "pointer" }}>
           {preview ? (
-            <img src={preview} alt="Selected fingerprint" style={{ width: 160, height: 160, objectFit: "contain", borderRadius: "var(--radius-md)", border: "1px solid var(--border-hot)" }} />
+            <img src={preview} alt="Selected fingerprint" style={{ width: 160, height: 160, objectFit: "contain", borderRadius: "var(--radius-md)", border: "1px solid var(--border-2)" }} />
           ) : (
             <>
               <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="var(--text-3)" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
@@ -100,7 +100,7 @@ function MatchPanel() {
               <span className="hint">{t("fingerprint.upload_hint")}</span>
             </>
           )}
-          <input id="fp-match-input" type="file" accept="image/*" onChange={onFile} style={{ display: "none" }} />
+          <input id="fp-match-input" type="file" accept="image/*" onChange={onFile} />
         </label>
         <fieldset className="bare-fieldset" style={{ margin: "10px 0" }}>
           <legend className="hint">Type of print</legend>

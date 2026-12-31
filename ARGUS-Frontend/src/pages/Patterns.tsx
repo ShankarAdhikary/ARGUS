@@ -41,13 +41,16 @@ export default function Patterns() {
       // The API already returns every detected pattern (phone hubs included), so nothing is synthesised here.
       const combined = await listPatterns();
       setPatterns(combined);
-      try {
-        const token = getToken();
-        const resp = await fetch(`${API_BASE_URL}/api/v1/analytics/communities`, {
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-        });
-        if (resp.ok) setCommunities(await resp.json() as CommunityCluster[]);
-      } catch { /* optional */ }
+      if (user && ["admin", "supervisor", "analyst"].includes(user.role)
+        && ["National", "State HQ"].includes(user.jurisdiction)) {
+        try {
+          const token = getToken();
+          const resp = await fetch(`${API_BASE_URL}/api/v1/analytics/communities`, {
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
+          });
+          if (resp.ok) setCommunities(await resp.json() as CommunityCluster[]);
+        } catch { /* optional */ }
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load patterns.");
     } finally {

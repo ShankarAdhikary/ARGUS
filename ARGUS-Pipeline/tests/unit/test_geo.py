@@ -107,7 +107,7 @@ def test_hotspot_points_group_by_exact_place_and_describe_types():
 
 def test_tier_rules():
     import geo_risk
-    assert geo_risk.tier_for(1, [1, 1, 1]) == "high"          # all equal: nothing to separate
+    assert geo_risk.tier_for(1, [1, 1, 1]) == "low"           # a single report is not high activity
     assert geo_risk.tier_for(1, [9, 1, 1, 1]) == "low"         # a single FIR is not a hotspot next to a busy place
     assert geo_risk.tier_for(9, [9, 5, 1, 1, 1, 1]) == "high"
     assert geo_risk.tier_for(0, []) == "low"
@@ -119,3 +119,33 @@ def test_map_type_falls_back_to_crime_network_when_no_sections():
     assert geo_store.categories_for({"network": "narcotics"}, ["STALKING"]) == ["STALKING"]
     assert geo_store.categories_for({"network": "मादक"}, []) == []
     assert geo_store.categories_for({}, []) == []
+
+
+def test_all_geocoded_firs_filter_keeps_jurisdiction_scope(monkeypatch):
+    from contextlib import contextmanager
+    import geo_store
+
+    class Cursor:
+        def __init__(self):
+            self.calls = []
+
+        def execute(self, sql, params):
+            self.calls.append((sql, params))
+
+        def fetchall(self):
+            return []
+
+        def fetchone(self):
+            return {"n": 1 if len(self.calls) == 1 else 0}
+
+    cursor = Cursor()
+
+    @contextmanager
+    def get_cursor():
+        yield cursor
+
+    monkeypatch.setattr(geo_store, "get_cursor", get_cursor)
+    assert geo_store.category_counts("Central District")[0] == {"category": "ALL", "count": 1}
+    assert geo_store.hotspot_rows("ALL", "Central District") == []
+    assert "%(cat)s = 'ALL'" in cursor.calls[-1][0]
+    assert cursor.calls[-1][1]["scope"] == "Central District"

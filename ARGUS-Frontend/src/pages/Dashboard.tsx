@@ -54,7 +54,9 @@ export default function Dashboard() {
   const alerts = useAsync(listAlerts);
   const patterns = useAsync(listPatterns);
   const summary = useAsync(dashboardSummary);
-  const influencers = useAsync(centrality);
+  const canViewGraphRanking = Boolean(user && ["admin", "supervisor", "analyst"].includes(user.role)
+    && ["National", "State HQ"].includes(user.jurisdiction));
+  const influencers = useAsync(() => canViewGraphRanking ? centrality() : Promise.resolve([]));
   const showSystem = user?.role === "admin" || user?.role === "supervisor";
   const canIngest = user?.role !== "analyst";
   const system = useAsync(() => (showSystem ? health() : Promise.resolve(null)));
@@ -123,15 +125,22 @@ export default function Dashboard() {
         </div>
       </header>
 
-      {/* ── Overview: every tile is a shortcut ── */}
-      <div className="stat-row" role="list" aria-label="Overview">
-        <StatTile to="/cases" label={t("dashboard.open_cases")} value={cases.loading ? null : openCases.length} hint="View all cases" />
-        <StatTile to="/alerts" label={t("dashboard.unread_alerts")} value={alerts.loading ? null : unread.length} hint={unread.length ? "Review now" : "All caught up"} tone={unread.length ? "warn" : undefined} />
-        <StatTile to="/patterns" label={t("dashboard.strong_patterns")} value={patterns.loading ? null : strongPatterns.length} hint="Confidence 75% or more" tone={strongPatterns.length ? "alert" : undefined} />
-        <StatTile to="/cases?view=mine" label={t("lifecycle.mine_tile")} value={cases.loading ? null : myCases.length} hint={t("lifecycle.tile_hint_mine")} />
-        <StatTile to="/cases?view=overdue" label={t("lifecycle.overdue_tile")} value={cases.loading ? null : overdueCases.length} hint={t("lifecycle.tile_hint_overdue")} tone={overdueCases.length ? "alert" : undefined} />
-        <StatTile to="/cases" label={t("dashboard.sensitive_cases")} value={cases.loading ? null : sensitiveCases.length} hint="Access is justified & logged" />
-      </div>
+      {/* The first row highlights work that needs attention; supporting counts stay compact. */}
+      <section className="dashboard-overview" aria-label={t("dashboard.overview")}>
+        <div className="dashboard-overview-heading">
+          <h2>{t("dashboard.overview")}</h2>
+        </div>
+        <div className="stat-row stat-row-primary" role="list">
+          <StatTile to="/cases" label={t("dashboard.open_cases")} value={cases.loading ? null : openCases.length} hint="View all cases" />
+          <StatTile to="/alerts" label={t("dashboard.unread_alerts")} value={alerts.loading ? null : unread.length} hint={unread.length ? "Review now" : "All caught up"} tone={unread.length ? "warn" : undefined} />
+          <StatTile to="/patterns" label={t("dashboard.strong_patterns")} value={patterns.loading ? null : strongPatterns.length} hint="Confidence 75% or more" tone={strongPatterns.length ? "alert" : undefined} />
+        </div>
+        <div className="stat-row stat-row-secondary" role="list">
+          <StatTile to="/cases?view=mine" label={t("lifecycle.mine_tile")} value={cases.loading ? null : myCases.length} hint={t("lifecycle.tile_hint_mine")} />
+          <StatTile to="/cases?view=overdue" label={t("lifecycle.overdue_tile")} value={cases.loading ? null : overdueCases.length} hint={t("lifecycle.tile_hint_overdue")} tone={overdueCases.length ? "alert" : undefined} />
+          <StatTile to="/cases" label={t("dashboard.sensitive_cases")} value={cases.loading ? null : sensitiveCases.length} hint="Access is justified & logged" />
+        </div>
+      </section>
 
       <MyDay />
 
@@ -139,7 +148,7 @@ export default function Dashboard() {
 
       {/* ── Search ── */}
       <section className="card" style={{ marginBottom: 18 }} aria-labelledby="search-h">
-        <h2 id="search-h" className="card-heading">Find a person, phone, vehicle or FIR</h2>
+        <h2 id="search-h" className="card-heading">Find a name, FIR or station</h2>
         <form onSubmit={submitSearch} className="quick-search-bar" role="search">
           <input
             aria-label={t("common.search")}
@@ -356,7 +365,8 @@ function Row({ label, value }: { label: string; value: number }) {
 
 function LoadingSkeleton({ rows = 3 }: { rows?: number }) {
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: "4px 0" }} aria-busy="true" aria-label="Loading">
+    <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: "4px 0" }} role="status" aria-busy="true">
+      <span className="sr-only">Loading</span>
       {Array.from({ length: rows }).map((_, i) => (
         <div key={i} className="skeleton-row" style={{ opacity: 0.7 - i * 0.12 }} />
       ))}

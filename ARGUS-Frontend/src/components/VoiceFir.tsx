@@ -110,9 +110,9 @@ function Inner({ onUseTranscript }: { onUseTranscript: (transcript: string, resu
         ) : (
           <button type="button" className="danger" onClick={stop}>■ Stop ({seconds}s)</button>
         )}
-        <label className="secondary btn-link" style={{ cursor: "pointer" }}>
+        <label className="secondary btn-link file-pick" style={{ cursor: "pointer" }}>
           Upload audio
-          <input type="file" accept=".wav,.mp3,.m4a,audio/*" onChange={pickFile} style={{ display: "none" }} disabled={phase === "transcribing" || phase === "recording"} />
+          <input type="file" accept=".wav,.mp3,.m4a,audio/*" onChange={pickFile} disabled={phase === "transcribing" || phase === "recording"} />
         </label>
       </div>
       {!canRecord && <p className="hint">This browser cannot record audio; upload a WAV, MP3 or M4A file.</p>}

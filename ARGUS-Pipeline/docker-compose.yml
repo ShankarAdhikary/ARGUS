@@ -12,6 +12,7 @@ services:
     restart: unless-stopped
     environment:
       ARGUS_ENV: ${ARGUS_ENV:-development}
+      HTTPS_PORT: ${HTTPS_PORT:-443}
       # The browser talks to Keycloak directly for the token exchange, so its origin must be allowed in the CSP (connect-src).
       KEYCLOAK_URL: ${KEYCLOAK_URL:-}
       KEYCLOAK_ISSUER: ${KEYCLOAK_ISSUER:-}

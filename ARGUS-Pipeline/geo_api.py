@@ -65,8 +65,9 @@ async def hotspot_points(
         raise _fail(exc) from exc
     result["properties"].update({
         "jurisdiction_filter": scope,
-        "explanation": "Each circle is one place. Locations are the filing police station (or the exact point when the FIR carried one); "
-                       "a circle marked approximate is a district centre. Hotspots show where reports are filed, not where offences happened.",
+        "explanation": "Each pin marks a filing place. Locations are the police station (or an exact point when the FIR carried one); "
+                       "a pin marked approximate is a district centre. Density zones require at least three distinct locations. "
+                       "The map shows where reports are filed, not where offences happened.",
     })
     platform_api.log_action(current_user, action="view_hotspots", resource=f"analytics:hotspot-points:{category}",
                             extra={"jurisdiction_filter": scope, "places": result["properties"]["places"]})

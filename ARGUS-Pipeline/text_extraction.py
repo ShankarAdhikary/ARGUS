@@ -28,7 +28,7 @@ from config import (
 )
 
 
-EntityType = Literal["person", "phone", "location", "vehicle", "fir", "event", "organization"]
+EntityType = Literal["person", "phone", "financial_account", "location", "vehicle", "fir", "event", "organization"]
 
 
 class ExtractedEntity(BaseModel):
@@ -67,7 +67,7 @@ EXTRACTION_SCHEMA = {
                 "items": {
                     "type": "object",
                     "properties": {
-                        "type": {"type": "string", "enum": ["person", "phone", "location", "vehicle", "fir", "event", "organization"]},
+                        "type": {"type": "string", "enum": ["person", "phone", "financial_account", "location", "vehicle", "fir", "event", "organization"]},
                         "value": {"type": "string"},
                         "confidence": {"type": "number"},
                         "evidence": {"type": "string"},
@@ -184,9 +184,16 @@ def _regex_fallback(text: str) -> ExtractionResult:
     from indic_text import normalise_text_digits
     for match in re.finditer(r"\b(?:\+91[-\s]?)?[6-9]\d{9}\b", normalise_text_digits(text)):
         add_entity("phone", match.group(0), 0.99, text[match.start():match.end()])
+    for match in re.finditer(
+        r"(?:bank\s+account|account|बैंक\s+खाता|खाता|ব্যাংক\s+অ্যাকাউন্ট)\s*(?:number|no\.?|नंबर|সংখ্যা)?\s*[:：-]?\s*(\d{9,18})(?!\d)",
+        normalise_text_digits(text), flags=re.IGNORECASE,
+    ):
+        add_entity("financial_account", match.group(1), 0.80, text[match.start():match.end()])
     for value in re.findall(r"\bFIR(?:[-/]\d+[A-Za-z0-9/-]*)+\b|\bFIR\s+\d+(?:[/\-]\d+)*\b|\bFIR\d+[A-Za-z0-9/-]*\b", text, flags=re.IGNORECASE):
         add_entity("fir", value, 0.99)
     for value in re.findall(r"(?:Accused|Suspect|Person)\s*[:\-]?\s*([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2})", text):
+        add_entity("person", value, 0.70)
+    for value in re.findall(r"(?:आरोपी|संदिग्ध|व्यक्ति)\s*[:：-]?\s*([\u0900-\u0963]+(?:\s+[\u0900-\u0963]+)?)", text):
         add_entity("person", value, 0.70)
     for value in re.findall(r"(?:অভিযুক্ত|সন্দেহভাজন|ব্যক্তি)\s*[:\-]?\s*([\u0980-\u09ff]+(?:\s+[\u0980-\u09ff]+)?)", text):
         add_entity("person", value, 0.70)

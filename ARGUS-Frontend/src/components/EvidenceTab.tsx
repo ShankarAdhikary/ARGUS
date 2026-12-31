@@ -123,9 +123,9 @@ function Inner({ caseId, justification }: { caseId: string; justification?: stri
         <p className="panel-error" role="alert">{data.chain.first_break.reason} ({data.chain.first_break.ledger_id})</p>
       )}
       <div className="page-actions" style={{ marginBottom: 12 }}>
-        <label className="secondary btn-link" style={{ cursor: "pointer" }}>
+        <label className="secondary btn-link file-pick" style={{ cursor: "pointer" }}>
           {t("custody.attach")}
-          <input type="file" onChange={upload} style={{ display: "none" }} />
+          <input type="file" onChange={upload} />
         </label>
         <button type="button" className="secondary" onClick={() => void verifyAll()} disabled={!data.entries.length}>{t("custody.verify_all")}</button>
       </div>

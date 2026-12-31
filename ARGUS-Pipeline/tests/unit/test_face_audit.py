@@ -157,8 +157,8 @@ def test_hunt_is_scoped_and_every_search_is_audited(api):
 def test_failed_hunt_is_still_audited_and_case_access_is_enforced(api, monkeypatch):
     client, faces, main = api
     monkeypatch.setattr(main, "_represent", MagicMock(side_effect=RuntimeError("no face detected")))
-    r = hunt(client, "investigator").json()
-    assert r["status"] == "error"
+    r = hunt(client, "investigator")
+    assert r.status_code == 503 and r.json()["detail"] == "Face search failed. No match result is available."
     failed = main.log_action.call_args.kwargs
     assert failed["action"] == "face_hunt" and failed["extra"]["error"] is True and failed["extra"]["match_found"] is False
     monkeypatch.setattr(main, "_represent", lambda img: [{"embedding": [0.1] * 512}])
@@ -168,6 +168,12 @@ def test_failed_hunt_is_still_audited_and_case_access_is_enforced(api, monkeypat
     from fastapi import HTTPException
     main._authorize_case.side_effect = HTTPException(status_code=428, detail="sensitive case: justification required")
     assert hunt(client, "investigator", case_id="C-2").status_code == 428    # not swallowed into a 200 "error" body
+
+
+def test_unreadable_face_image_is_rejected(api, monkeypatch):
+    client, _, main = api
+    main.cv2.imdecode.return_value = None
+    assert hunt(client, "investigator").status_code == 422
 
 
 def test_unified_enroll_and_bulk_enrolments_stamp_jurisdiction_and_audit(api):
@@ -185,6 +191,68 @@ def test_unified_enroll_and_bulk_enrolments_stamp_jurisdiction_and_audit(api):
     assert r.json()["status"] == "success" and faces.registry[-1]["jurisdiction"] == "Test"
     last = main.log_action.call_args.kwargs
     assert last["action"] == "face_bulk_enroll" and last["extra"]["enrolled"] == 1 and len(last["extra"]["zip_sha256"]) == 64
+
+
+def test_unified_enroll_failure_does_not_report_success(api, monkeypatch):
+    client, _, main = api
+    monkeypatch.setattr(main.face_index, "add", MagicMock(side_effect=RuntimeError("index unavailable")))
+    fields = {"fir_id": "FIR-9", "accused": "Ramesh Kumar", "mobile": "9876543210", "aadhaar": "x", "dob": "1990-01-01", "history": "h", "prison": "p"}
+    response = client.post("/api/v1/biometric/unified-enroll", data=fields,
+                           files={"file": ("f.jpg", b"\xff\xd8\xffIMG", "image/jpeg")}, headers=_auth_headers("admin"))
+    assert response.status_code == 503
+
+
+def test_face_zip_rejects_oversized_archive_and_skips_unsafe_entries(api, monkeypatch):
+    client, faces, main = api
+    monkeypatch.setattr(main, "MAX_REQUEST_BYTES", 16)
+    response = client.post("/api/v1/biometric/bulk-upload-zip",
+                           files={"file": ("large.zip", b"x" * 17, "application/zip")},
+                           headers=_auth_headers("investigator"))
+    assert response.status_code == 413
+    monkeypatch.setattr(main, "MAX_REQUEST_BYTES", 1024 * 1024)
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as zipped:
+        zipped.writestr("../outside.txt", "ignored")
+        zipped.writestr("nested/person.jpg", b"\xff\xd8\xffA")
+    response = client.post("/api/v1/biometric/bulk-upload-zip",
+                           files={"file": ("faces.zip", archive.getvalue(), "application/zip")},
+                           headers=_auth_headers("investigator"))
+    assert response.status_code == 200
+    assert response.json()["total_indexed"] == 1
+    assert response.json()["failed"] == 1
+    assert faces.registry[-1]["jurisdiction"] == "Test"
+
+
+def test_face_image_upload_has_size_limit(api, monkeypatch):
+    client, faces, main = api
+    monkeypatch.setattr(main, "_FACE_MAX_IMAGE_BYTES", 8)
+    response = client.post("/api/v1/biometric/enroll", data={"name": "Person"},
+                           files={"file": ("face.jpg", b"x" * 9, "image/jpeg")},
+                           headers=_auth_headers("investigator"))
+    assert response.status_code == 413
+    assert faces.registry == []
+
+
+def test_unified_enroll_rejects_active_content_extension(api):
+    client, faces, _ = api
+    fields = {"fir_id": "FIR-10", "accused": "Person", "mobile": "9876543210", "aadhaar": "x",
+              "dob": "1990-01-01", "history": "h", "prison": "p"}
+    response = client.post("/api/v1/biometric/unified-enroll", data=fields,
+                           files={"file": ("face.html", b"<script></script>", "text/html")},
+                           headers=_auth_headers("admin"))
+    assert response.status_code == 422
+    assert faces.registry == []
+
+
+def test_portal_enroll_rejects_path_outside_enrollment_root(api, tmp_path, monkeypatch):
+    client, faces, main = api
+    root = tmp_path / "enroll"
+    root.mkdir()
+    monkeypatch.setattr(main, "_ENROLL_BASE_DIR", root)
+    response = client.post("/api/v1/biometric/bulk-portal-enroll",
+                           data={"folder_path": "../outside"}, headers=_auth_headers("investigator"))
+    assert response.status_code == 400
+    assert faces.registry == []
 
 
 # ---------------------------------------------------------------------------

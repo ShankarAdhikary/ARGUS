@@ -76,5 +76,8 @@ ENV SOURCEAFIS_JAR_DIR=/opt/sourceafis
 COPY . ./
 RUN mkdir -p /app/uploads
 
+# Keep the installer in the runtime image patched as well; it is included in SBOM/advisory scans.
+RUN python -m pip install --no-cache-dir pip==26.3.1
+
 EXPOSE 8000
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]

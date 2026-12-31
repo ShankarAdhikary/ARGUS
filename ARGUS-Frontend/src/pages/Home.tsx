@@ -2,26 +2,9 @@ import { Link } from "react-router-dom";
 import { usePageTitle } from "../lib/usePageTitle";
 
 const STEPS = [
-  { n: "01", title: "Ingest", desc: "Bring in FIRs, call-detail records, bank and UPI transactions, surveillance reports and photographs — files or free text." },
-  { n: "02", title: "Extract & resolve", desc: "Entities are pulled from messy narratives, then near-duplicate identities are flagged for an analyst to confirm. Nothing merges on its own." },
-  { n: "03", title: "Map & detect", desc: "Everything lands in one graph. Burner phones, structuring and network hubs are surfaced with a confidence score and the evidence behind it." },
-  { n: "04", title: "Investigate & report", desc: "Pin entities to a case, add notes, and export a cited, confidence-tagged PDF for review." },
-];
-
-const CAPABILITIES = [
-  { name: "Network explorer", desc: "Trace calls, transactions and shared FIRs between people, phones and accounts, with date-bounded snapshots and shortest-path search." },
-  { name: "Influencer ranking", desc: "PageRank and betweenness point to likely organisers rather than peripheral actors." },
-  { name: "Pattern detection", desc: "Burner-phone clusters, financial structuring and community detection, each explained in plain language." },
-  { name: "Alias & entity resolution", desc: "Fuzzy name and phone matching surfaces a repeat offender hiding behind a different spelling." },
-  { name: "Biometric hunt", desc: "Match a face against enrolled suspects and jump straight to the linked FIR." },
-  { name: "Watchlist alerts", desc: "Get notified the moment a watched person, phone or account appears in new records." },
-];
-
-const SAFEGUARDS = [
-  { name: "A lead, never a verdict", desc: "Every AI-derived link is labelled an investigative lead and carries a confidence score and a source. People make the decisions." },
-  { name: "Tamper-evident audit", desc: "Each read, write and export is recorded in a hash-chained, append-only log." },
-  { name: "Sensitive-case gating", desc: "Cases involving minors or survivors require a stated justification before anyone can open them." },
-  { name: "Jurisdiction scoping", desc: "Investigators see the cases of their own jurisdiction; wider access is a role, not a default." },
+  { n: "01", title: "Bring records together", desc: "Add FIRs and other supported records to the workspace." },
+  { n: "02", title: "Trace a lead", desc: "Search entities, explore connections and inspect source records." },
+  { n: "03", title: "Build the case", desc: "Save findings, add notes and prepare a reviewable report." },
 ];
 
 function NetworkArt() {
@@ -54,34 +37,31 @@ export default function Home() {
           <span>ARGUS</span>
         </Link>
         <nav className="home-nav" aria-label="Sections">
-          <a href="#how">How it works</a>
-          <a href="#capabilities">Capabilities</a>
-          <a href="#safeguards">Safeguards</a>
+          <a href="#workflow">Workflow</a>
           <Link to="/login" className="home-signin">Sign in</Link>
         </nav>
       </header>
 
+      <main className="home-main">
       <section className="home-hero">
         <div className="home-hero-text">
-          <span className="home-eyebrow">Ministry of Home Affairs · NCRB · Women Safety Division</span>
-          <h1>See the network behind the case.</h1>
+          <span className="home-eyebrow">ARGUS / INVESTIGATION WORKSPACE</span>
+          <h1>See the network<br />{" "}behind the case.</h1>
           <p className="home-lede">
-            ARGUS fuses FIRs, call records, financial transactions and surveillance into one graph, so an
-            investigator can find the people connecting a case in hours instead of weeks — with every link
-            scored, sourced and auditable.
+            Search records, trace connections and keep every finding tied to its source.
           </p>
           <div className="home-cta">
-            <Link to="/login" className="home-btn primary">Sign in to ARGUS →</Link>
-            <a href="#how" className="home-btn">How it works</a>
+            <Link to="/login" className="home-btn primary">Open workspace <span aria-hidden="true">↗</span></Link>
+            <a href="#workflow" className="home-btn">View workflow</a>
           </div>
-          <p className="home-note">Authorised personnel only. All activity is logged.</p>
+          <p className="home-note">For authorised investigators and analysts.</p>
         </div>
         <NetworkArt />
       </section>
 
-      <section id="how" className="home-section">
-        <span className="home-eyebrow">How it works</span>
-        <h2>From scattered records to a case you can act on</h2>
+      <section id="workflow" className="home-section">
+        <span className="home-eyebrow">Workflow</span>
+        <h2>From record to report</h2>
         <ol className="home-steps">
           {STEPS.map((s) => (
             <li key={s.n}>
@@ -92,41 +72,10 @@ export default function Home() {
           ))}
         </ol>
       </section>
-
-      <section id="capabilities" className="home-section">
-        <span className="home-eyebrow">Capabilities</span>
-        <h2>Built for how investigators actually work</h2>
-        <div className="home-grid">
-          {CAPABILITIES.map((c) => (
-            <div key={c.name} className="home-card">
-              <h3>{c.name}</h3>
-              <p>{c.desc}</p>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <section id="safeguards" className="home-section">
-        <span className="home-eyebrow">Safeguards</span>
-        <h2>An investigative aid, not an autonomous decision-maker</h2>
-        <div className="home-grid two">
-          {SAFEGUARDS.map((c) => (
-            <div key={c.name} className="home-card">
-              <h3>{c.name}</h3>
-              <p>{c.desc}</p>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <section className="home-final">
-        <h2>Ready to open a case?</h2>
-        <Link to="/login" className="home-btn primary">Sign in →</Link>
-      </section>
+      </main>
 
       <footer className="home-foot">
-        Investigative aid only. AI-derived insights are leads to be verified against source records; final determination rests
-        with the investigating officer. Unauthorised access is an offence under the IT Act, 2000.
+        Analytical leads require source verification. Access is restricted to authorised users and recorded in the audit log.
       </footer>
     </div>
   );

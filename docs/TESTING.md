@@ -9,6 +9,7 @@ services; live checks require a disposable Compose stack.
 | Backend unit tests | `cd ARGUS-Pipeline && set -a && . ./.env && set +a && python -m pytest tests/unit -q` | Rules, scoping, signing, geography, admin tools, and adapter contract validation. External services are stubbed. |
 | Frontend tests | `cd ARGUS-Frontend && npm run build` | Hindi/English key check, unit tests (filters, timeline, theme, SSO, lifecycle, graph layout), type check. |
 | Demo smoke checks | `bash scripts/demo-smoke.sh` | Checks the live health endpoint, frontend shell and API documentation route without adding test data. |
+| Demo data readiness | `bash scripts/demo-readiness.sh` | Runs smoke checks, then verifies synthetic FIRs in search/graph and at least three mapped filing locations in the repository-root Compose stack. |
 | Demo diagnostics | `bash scripts/demo-diagnostics.sh` | Read-only Compose status and health output plus safe recovery commands; never prints `.env` files. |
 | Demo reset | `ARGUS_DEMO_RESET=I_UNDERSTAND bash scripts/demo-reset.sh` | Explicitly restores the running stack to deterministic synthetic records, then reruns smoke checks. |
 | Adapter fixture contract | `python ARGUS-Pipeline/scripts/validate_adapter_fixture.py fixture.json --jurisdiction "Central District" --schema-version "2026-01"` | Offline validation of external-feed provenance, payload hashes, approved schema version, jurisdiction scope, and idempotency keys. |
@@ -40,7 +41,7 @@ For the destructive recovery drill, use a disposable project named `argus-test-*
 
 Dependency audit on 2026-12-28: `npm audit --audit-level=high` reported **0 vulnerabilities** after updating the test dependencies. `pip-audit -r requirements.txt` initially reported 14 advisories across `cryptography 45.0.7` and `pillow 13.0.0`; after raising the cryptography minimum, it reported **1 remaining advisory**, `CVE-2026-137940` in Pillow 13.0.0, with no fix version supplied by the scanner. Treat that finding as unresolved for a police pilot.
 
-The latest backend unit run after the OCR/import/network changes passed **567 tests**, with **3 skipped**; `npx tsc --noEmit` and `npm run build` passed. The OCR container could not complete its package installation, so no real Tesseract OCR result is claimed. The earlier **58** live integration tests and recovery/load measurements predate these latest changes.
+The latest local backend unit run on 2026-12-31 passed **594 tests**, with **3 skipped**; the frontend `npm run build` passed. See the [local verification record](reports/local-verification-2026-12-31.md). The Docker daemon was inactive, so current live Compose integration and demo readiness were not rerun. The earlier **58** live integration tests and recovery/load measurements predate these latest changes and must be rerun on a disposable stack before a pilot claim. No real Tesseract OCR result is claimed.
 
 ## Acceptance criteria and the agent suite
 

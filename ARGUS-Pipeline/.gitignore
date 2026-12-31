@@ -3,3 +3,6 @@ __pycache__/
 *.pyc
 uploads/
 nginx/certs/
+data/biometric-evaluation/
+data/public-fir-benchmark/
+reports/biometrics/

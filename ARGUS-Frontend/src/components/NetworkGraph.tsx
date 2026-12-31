@@ -3,16 +3,16 @@ import { useEffect, useRef, useState } from "react";
 import type { GraphElements } from "../types";
 import { anyOverlap, chooseLayout, labelBox, leavesToCollapse, separate, type Box, type LayoutMode } from "../lib/graphLayout";
 
-// Nova palette — matches CSS design tokens (purple/pink/blue/green)
+// Type colours stay distinct on the dark graph canvas in either theme.
 const TYPE_COLOR: Record<string, string> = {
-  person:            "#7c5cfc",   // --purple
-  organization:      "#00e676",   // --green
-  location:          "#ffd740",   // --amber
-  vehicle:           "#90a4ae",   // slate
-  financial_account: "#e040fb",   // --pink
-  event:             "#ff5252",   // --red
-  phone:             "#4fc3f7",   // --blue
-  fir:               "#94a3b8",   // light slate
+  person:            "#f0b46c",
+  organization:      "#8bd6ac",
+  location:          "#ebd477",
+  vehicle:           "#a5b9c0",
+  financial_account: "#dcb0d4",
+  event:             "#e99b8c",
+  phone:             "#88c6df",
+  fir:               "#aebac0",
 };
 
 const TYPE_SHAPE: Record<string, string> = {
@@ -46,7 +46,22 @@ export default function NetworkGraph({ elements, height = 460, onNodeClick, onEd
   const [hiddenCount, setHiddenCount] = useState(0);
   const [choice, setChoice] = useState<"auto" | LayoutMode>("auto");
   const [usedLayout, setUsedLayout] = useState<LayoutMode>("force");
+  const [fullScreen, setFullScreen] = useState(false);
   const runLayoutRef = useRef<((mode: "auto" | LayoutMode) => void) | null>(null);
+
+  useEffect(() => {
+    if (!fullScreen) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setFullScreen(false); };
+    window.addEventListener("keydown", onKey);
+    return () => { document.body.style.overflow = previous; window.removeEventListener("keydown", onKey); };
+  }, [fullScreen]);
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => { cyRef.current?.resize(); cyRef.current?.fit(undefined, 48); });
+    return () => cancelAnimationFrame(frame);
+  }, [fullScreen]);
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -70,7 +85,7 @@ export default function NetworkGraph({ elements, height = 460, onNodeClick, onEd
             "text-valign":        "bottom",
             "text-margin-y":      6,
             "text-outline-width": 2.5,
-            "text-outline-color": "#0b1120",
+            "text-outline-color": "#0b151b",
             "min-zoomed-font-size": 9,
             width:  (ele: NodeSingular) => nodeSize(ele),
             height: (ele: NodeSingular) => nodeSize(ele),
@@ -85,7 +100,7 @@ export default function NetworkGraph({ elements, height = 460, onNodeClick, onEd
           selector: "node:selected",
           style: {
             "border-width": 3,
-            "border-color": "#7c5cfc",
+            "border-color": "#f8d5a1",
             "border-opacity": 1,
             "background-opacity": 1,
           },
@@ -101,11 +116,11 @@ export default function NetworkGraph({ elements, height = 460, onNodeClick, onEd
           selector: "edge",
           style: {
             width: 1.6,
-            "line-color":             "rgba(148,163,255,.5)",
+            "line-color":             "rgba(151,190,196,.5)",
             "line-style":             (ele: EdgeSingular) => (ele.data("direct") ? "solid" : "dashed"),
             "curve-style":            "bezier",
             "target-arrow-shape":     "triangle",
-            "target-arrow-color":     "rgba(148,163,255,.7)",
+            "target-arrow-color":     "rgba(151,190,196,.7)",
             "arrow-scale":            0.8,
             label:                    "",
             "font-size":              9,
@@ -118,8 +133,8 @@ export default function NetworkGraph({ elements, height = 460, onNodeClick, onEd
         {
           selector: "edge.highlighted",
           style: {
-            "line-color":         "#a5b4fc",
-            "target-arrow-color": "#a5b4fc",
+            "line-color":         "#f0b46c",
+            "target-arrow-color": "#f0b46c",
             label:                "data(label)",
             width:                3,
             "z-index":            10,
@@ -192,13 +207,11 @@ export default function NetworkGraph({ elements, height = 460, onNodeClick, onEd
     cy.on("mouseover", "node", (evt) => {
       const node = evt.target as NodeSingular;
       const pos = node.renderedPosition();
-      const container = containerRef.current!;
-      const rect = container.getBoundingClientRect();
       setTooltip({
         label: node.data("label") as string,
         type:  node.data("type")  as string,
-        x:     pos.x + rect.left - container.offsetLeft,
-        y:     pos.y + rect.top  - container.offsetTop - 38,
+        x:     pos.x,
+        y:     pos.y - 38,
       });
     });
     cy.on("mouseout", "node", () => setTooltip(null));
@@ -246,14 +259,14 @@ export default function NetworkGraph({ elements, height = 460, onNodeClick, onEd
   }, [selectedId]);
 
   return (
-    <div style={{ position: "relative", width: "100%", height }}>
+    <div className={`network-graph ${fullScreen ? "network-graph-fullscreen" : ""}`} style={{ height }}>
       {/* Graph canvas */}
       <div
         ref={containerRef}
         style={{
           width: "100%",
           height: "100%",
-          background: "#0b1120",
+          background: "#0a171d",
           borderRadius: "var(--radius-md)",
           border: "1px solid rgba(255,255,255,.06)",
         }}
@@ -287,7 +300,7 @@ export default function NetworkGraph({ elements, height = 460, onNodeClick, onEd
       )}
 
       {/* Zoom controls */}
-      <div style={{ position: "absolute", bottom: 12, right: 12, display: "flex", gap: 4, zIndex: 10 }}>
+      <div className="graph-zoom-controls">
         {[
           { label: "+", title: "Zoom in",  fn: () => cyRef.current?.zoom({ level: cyRef.current.zoom() * 1.3, renderedPosition: { x: (containerRef.current?.clientWidth ?? 600) / 2, y: (containerRef.current?.clientHeight ?? 400) / 2 } }) },
           { label: "−", title: "Zoom out", fn: () => cyRef.current?.zoom({ level: cyRef.current.zoom() / 1.3, renderedPosition: { x: (containerRef.current?.clientWidth ?? 600) / 2, y: (containerRef.current?.clientHeight ?? 400) / 2 } }) },
@@ -296,11 +309,12 @@ export default function NetworkGraph({ elements, height = 460, onNodeClick, onEd
           <button
             key={label}
             title={title}
+            aria-label={title}
             type="button"
             onClick={fn}
             style={{
-              width: 28, height: 28, borderRadius: 6, border: "1px solid rgba(124,92,252,.3)",
-              background: "rgba(10,10,20,.85)", color: "#9988ff", fontSize: 14, display: "flex",
+              width: 32, height: 32, borderRadius: 6, border: "1px solid rgba(240,180,108,.35)",
+              background: "rgba(13,31,37,.94)", color: "#f0b46c", fontSize: 14, display: "flex",
               alignItems: "center", justifyContent: "center", cursor: "pointer", padding: 0,
               backdropFilter: "blur(4px)",
             }}
@@ -308,37 +322,40 @@ export default function NetworkGraph({ elements, height = 460, onNodeClick, onEd
             {label}
           </button>
         ))}
+        <button type="button" className="graph-fullscreen-button" onClick={() => setFullScreen((value) => !value)} aria-label={fullScreen ? "Exit full screen graph" : "Expand graph to full screen"} title={fullScreen ? "Exit full screen (Esc)" : "Full screen graph"}>
+          {fullScreen ? "↙" : "⤢"}
+        </button>
         <span style={{ fontSize: "0.75rem", color: "#94a3b8", alignSelf: "center", paddingLeft: 4 }}>
           {(zoom * 100).toFixed(0)}%
         </span>
       </div>
 
       {/* Layout + fold controls */}
-      <div style={{ position: "absolute", top: 10, right: 10, zIndex: 10, display: "flex", flexDirection: "column", gap: 6, alignItems: "flex-end" }}>
-        <div role="group" aria-label="Graph layout" style={{ display: "flex", gap: 4 }}>
+      <div className="graph-layout-controls">
+        <div role="group" aria-label="Graph layout" className="graph-layout-buttons">
           {(["auto", "radial", "layered", "force"] as const).map((m) => (
             <button key={m} type="button" aria-pressed={choice === m} onClick={() => (choice === m ? runLayoutRef.current?.(m) : setChoice(m))}
               title={m === "auto" ? `Pick the best layout (now: ${usedLayout})` : `${m} layout`}
               style={{ padding: "4px 9px", fontSize: "0.75rem", borderRadius: 6, cursor: "pointer", textTransform: "capitalize",
-                border: "1px solid rgba(165,180,252,.4)", background: choice === m ? "rgba(124,92,252,.35)" : "rgba(10,14,28,.9)", color: "#c7d2fe" }}>
+                border: "1px solid rgba(240,180,108,.35)", background: choice === m ? "rgba(165,87,23,.65)" : "rgba(13,31,37,.94)", color: "#f8e7d2" }}>
               {m}
             </button>
           ))}
           <button type="button" title="Re-spread overlapping nodes" onClick={() => runLayoutRef.current?.(choice)}
-            style={{ padding: "4px 9px", fontSize: "0.75rem", borderRadius: 6, cursor: "pointer", border: "1px solid rgba(165,180,252,.4)", background: "rgba(10,14,28,.9)", color: "#c7d2fe" }}>
+            style={{ padding: "4px 9px", fontSize: "0.75rem", borderRadius: 6, cursor: "pointer", border: "1px solid rgba(240,180,108,.35)", background: "rgba(13,31,37,.94)", color: "#f8e7d2" }}>
             Re-spread
           </button>
         </div>
         {hiddenCount > 0 && (
           <button type="button" onClick={() => setExpanded((v) => !v)} aria-pressed={expanded}
-            style={{ padding: "5px 11px", fontSize: "0.75rem", borderRadius: 6, border: "1px solid rgba(165,180,252,.4)", background: "rgba(10,14,28,.9)", color: "#c7d2fe", cursor: "pointer" }}>
+            style={{ padding: "5px 11px", fontSize: "0.75rem", borderRadius: 6, border: "1px solid rgba(240,180,108,.35)", background: "rgba(13,31,37,.94)", color: "#f8e7d2", cursor: "pointer" }}>
             {expanded ? `Fold ${hiddenCount} leaf nodes` : `Show ${hiddenCount} folded nodes`}
           </button>
         )}
       </div>
 
       {/* Legend */}
-      <div style={{ position: "absolute", top: 10, left: 10, display: "flex", flexWrap: "wrap", gap: "4px 8px", maxWidth: 260, zIndex: 10, background: "rgba(10,14,28,.7)", padding: "5px 8px", borderRadius: 6 }}>
+      <div className="graph-legend" aria-label="Node types">
         {Object.entries(TYPE_COLOR).filter(([t]) => elements.nodes.some(n => n.data.type === t)).map(([type, color]) => (
           <span key={type} style={{ display: "flex", alignItems: "center", gap: 4, fontSize: "0.75rem", color: "#cbd5e1" }}>
             <span style={{ width: 8, height: 8, borderRadius: "50%", background: color, flexShrink: 0, display: "inline-block" }} />

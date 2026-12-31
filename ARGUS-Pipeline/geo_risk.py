@@ -220,14 +220,14 @@ LEVEL_PRECISION = {"point": "exact point supplied with the FIR", "station": "pol
 
 def tier_for(count: int, ranked_counts: list[int]) -> str:
     """high / medium / low by rank among the places shown: top ~15% high, next ~35% medium, the rest low.
-    A place with a single FIR is never 'high' unless every place has one."""
+    One FIR at a place is low activity even when every place has one."""
     if not ranked_counts:
         return "low"
     ordered = sorted(ranked_counts, reverse=True)
     n = len(ordered)
     high_cut = ordered[max(0, math.ceil(n * 0.15) - 1)]
     med_cut = ordered[max(0, math.ceil(n * 0.50) - 1)]
-    if count >= high_cut and (count > 1 or max(ordered) == 1):
+    if count >= high_cut and count > 1:
         return "high"
     return "medium" if count >= med_cut and count > 1 else "low"
 

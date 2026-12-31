@@ -80,6 +80,8 @@ def evaluate(split: str) -> dict:
         for entity in extraction.entities:
             if entity.type in predicted:
                 predicted[entity.type].append(entity.value)
+            elif entity.type == "financial_account":
+                predicted["account"].append(entity.value)
         predicted["legal_section"] = extract_legal_sections(row["text"])
         for kind in KINDS:
             gold = {normalise(kind, value) for value in row["gold"][kind]}

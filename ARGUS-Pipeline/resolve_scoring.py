@@ -25,6 +25,8 @@ def score_name_candidate(name: str, candidate: str) -> dict | None:
         "match_type": "transliteration_match" if same_canonical else "fuzzy_name",
         "canonical": candidate_key,
         "resolution": "review",
-        "suggested": "merge" if rounded >= 0.92 else "possible_match",
+        # A high edit similarity alone can confuse distinct people such as
+        # Ramesh Kumar and Rajesh Kumar. Keep those as review candidates.
+        "suggested": "merge" if same_canonical else "possible_match",
         "label": "investigative lead — verify before use",
     }

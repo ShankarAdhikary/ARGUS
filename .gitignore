@@ -11,6 +11,7 @@ __pycache__/
 .venv/
 *.tsbuildinfo
 .DS_Store
+.vscode/
 
 # runtime data and local certificates
 uploads/

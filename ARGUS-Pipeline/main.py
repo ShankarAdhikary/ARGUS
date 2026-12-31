@@ -19,7 +19,7 @@ import faiss
 from pathlib import Path
 from deepface import DeepFace
 import zipfile
-import shutil
+import tempfile
 import re
 from typing import Optional
 from fastapi.middleware.cors import CORSMiddleware
@@ -96,7 +96,10 @@ def _safe_detail(exc: Exception) -> str:
 app = FastAPI(
     title="ARGUS Ingestion Pipeline",
     version="1.0.0",
-    description="Frozen ARGUS hackathon MVP API contract. Update openapi-mvp-v1.json before changing endpoints.",
+    description="ARGUS investigation API.",
+    docs_url="/docs" if config._DEV_MODE else None,
+    redoc_url="/redoc" if config._DEV_MODE else None,
+    openapi_url="/openapi.json" if config._DEV_MODE else None,
 )
 app.include_router(platform_router)
 app.include_router(legal_router)
@@ -257,7 +260,9 @@ fingerprint_index = fingerprint.FingerprintIndex(
 
 def _warm_face_models() -> None:
     try:
-        _represent(np.zeros((320, 320, 3), dtype=np.uint8))
+        # The blank image is only for loading weights; real enrolments/searches require a detected face.
+        DeepFace.represent(img_path=np.zeros((320, 320, 3), dtype=np.uint8), model_name="ArcFace",
+                           detector_backend="retinaface", enforce_detection=False)
     except Exception as exc:  # pragma: no cover - warm-up is best effort
         print(f"[!] Face model warm-up failed (first request will load them): {exc}")
 
@@ -266,7 +271,8 @@ def _represent(img):
     """Blocking ArcFace embedding; always call via asyncio.to_thread so the event loop stays free."""
     if config.POLICE_MODE:
         raise RuntimeError("Face model loading is disabled in police mode because weights may be downloaded")
-    return DeepFace.represent(img_path=img, model_name="ArcFace", detector_backend="retinaface", enforce_detection=False)
+    # A non-face image must never produce an embedding that can be reported as an identity lead.
+    return DeepFace.represent(img_path=img, model_name="ArcFace", detector_backend="retinaface", enforce_detection=True)
 
 
 class TextIngestionRequest(BaseModel):
@@ -718,7 +724,9 @@ async def enroll_suspect(
     current_user: dict = Depends(require_role("admin", "investigator")),
 ):
     try:
-        content = await file.read()
+        content = await file.read(_FACE_MAX_IMAGE_BYTES + 1)
+        if len(content) > _FACE_MAX_IMAGE_BYTES:
+            raise HTTPException(status_code=413, detail="Face image exceeds the upload size limit.")
         nparr = np.frombuffer(content, np.uint8)
         img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
         img_small = cv2.resize(img, (320, 320))
@@ -738,11 +746,15 @@ async def enroll_suspect(
 
         return {"status": "success", "suspect_hash": suspect_hash, "note": "ARCFACE + RETINAFACE (SPEED OPTIMIZED)"}
     
-    except Exception as e:
-        return {"status": "error", "message": str(e)}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("face enrolment failed")
+        raise HTTPException(status_code=503, detail="Face enrolment failed. No successful enrolment is confirmed.") from exc
 
 # Allowed base directory for portal enrollment — prevents path traversal
 _ENROLL_BASE_DIR = Path(os.getenv("BIOMETRIC_BASE_DIR", "/app/uploads/enroll")).resolve()
+_FACE_MAX_IMAGE_BYTES = 10 * 1024 * 1024
 
 @app.post("/api/v1/biometric/bulk-portal-enroll")
 async def bulk_portal_enroll(
@@ -752,7 +764,7 @@ async def bulk_portal_enroll(
     try:
         path = (_ENROLL_BASE_DIR / folder_path).resolve()
         # Prevent directory traversal outside allowed base
-        if not str(path).startswith(str(_ENROLL_BASE_DIR)):
+        if not path.is_relative_to(_ENROLL_BASE_DIR):
             raise HTTPException(status_code=400, detail="Invalid folder path.")
         if not path.exists() or not path.is_dir():
             return {"status": "error", "message": "Provided directory path does not exist."}
@@ -762,7 +774,7 @@ async def bulk_portal_enroll(
         extensions = [".jpg", ".jpeg", ".png"]
         
         for file_path in path.rglob("*"):
-            if file_path.is_file() and file_path.suffix.lower() in extensions:
+            if file_path.is_file() and file_path.resolve().is_relative_to(_ENROLL_BASE_DIR) and file_path.suffix.lower() in extensions and file_path.stat().st_size <= _FACE_MAX_IMAGE_BYTES:
                 suspect_name = file_path.parent.name if file_path.parent != path else file_path.stem
                 try:
                     img = cv2.imread(str(file_path))
@@ -786,8 +798,11 @@ async def bulk_portal_enroll(
             "total_indexed": count,
             "message": f"Massive dataset integrated successfully. Total vectors in FAISS: {face_index.ntotal}"
         }
-    except Exception as e:
-        return {"status": "error", "message": str(e)}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("face folder enrollment failed")
+        raise HTTPException(status_code=503, detail="Face enrollment batch failed.") from exc
 
 @app.post("/api/v1/biometric/hunt")
 async def hunt_suspect(
@@ -800,13 +815,17 @@ async def hunt_suspect(
     scope = search_scope(current_user)
     probe_sha256 = None
     try:
-        content = await file.read()
+        content = await file.read(_FACE_MAX_IMAGE_BYTES + 1)
+        if len(content) > _FACE_MAX_IMAGE_BYTES:
+            raise HTTPException(status_code=413, detail="Face image exceeds the upload size limit.")
         probe_sha256 = hashlib.sha256(content).hexdigest()
         if case_id:
             await asyncio.to_thread(_authorize_case, case_id, justification, current_user)
         nparr = np.frombuffer(content, np.uint8)
         img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
         
+        if img is None:
+            raise HTTPException(status_code=422, detail="Upload a readable face image.")
         img_small = cv2.resize(img, (320, 320))
 
         embedding_objs = await asyncio.to_thread(_represent, img_small)
@@ -840,7 +859,7 @@ async def hunt_suspect(
         # A failed search is still a search attempt: record it, then answer as before.
         log_action(current_user, action="face_hunt", resource=f"case:{case_id}" if case_id else "face:probe", justification=justification,
                    extra={"probe_sha256": probe_sha256, "jurisdiction_filter": scope, "match_found": False, "error": True})
-        return {"status": "error", "message": str(e)}
+        raise HTTPException(status_code=503, detail="Face search failed. No match result is available.") from e
 
 _MAX_ZIP_UNCOMPRESSED_MB = 500
 _MAX_ZIP_MEMBERS = 1000
@@ -850,71 +869,71 @@ async def bulk_upload_zip(
     file: UploadFile = File(...),
     current_user: dict = Depends(require_role("admin", "investigator")),
 ):
-    temp_dir = f"temp_zip_{uuid.uuid4()}"
-    os.makedirs(temp_dir, exist_ok=True)
-    zip_path = os.path.join(temp_dir, "uploaded_dataset.zip")
-
     try:
-        content = await file.read()
-        with open(zip_path, "wb") as buffer:
-            buffer.write(content)
-
-        with zipfile.ZipFile(zip_path, 'r') as zip_ref:
+        content = await file.read(MAX_REQUEST_BYTES + 1)
+        if len(content) > MAX_REQUEST_BYTES:
+            raise HTTPException(status_code=413, detail="ZIP exceeds the upload size limit.")
+        with zipfile.ZipFile(BytesIO(content), 'r') as zip_ref:
             members = zip_ref.infolist()
             if len(members) > _MAX_ZIP_MEMBERS:
                 raise HTTPException(status_code=400, detail=f"ZIP contains too many files (>{_MAX_ZIP_MEMBERS}).")
             total_size = sum(m.file_size for m in members)
             if total_size > _MAX_ZIP_UNCOMPRESSED_MB * 1024 * 1024:
                 raise HTTPException(status_code=400, detail=f"ZIP uncompressed size exceeds {_MAX_ZIP_UNCOMPRESSED_MB} MB limit.")
-            # Extract with path sanitisation to prevent zip-slip
-            for member in members:
-                member_path = Path(os.path.normpath(os.path.join(temp_dir, member.filename)))
-                if not str(member_path).startswith(os.path.abspath(temp_dir)):
-                    continue  # Skip any traversal attempt
-            zip_ref.extractall(temp_dir)
-        
-        count = 0
-        jurisdiction = _face_jurisdiction(current_user)
-        extensions = [".jpg", ".jpeg", ".png"]
-        
-        for root, _, files in os.walk(temp_dir):
-            for file_name in files:
-                if any(file_name.lower().endswith(ext) for ext in extensions):
-                    file_path = os.path.join(root, file_name)
-                    suspect_name = os.path.splitext(file_name)[0] 
-                    
+            count = failed = 0
+            jurisdiction = _face_jurisdiction(current_user)
+            with tempfile.TemporaryDirectory(prefix="argus-face-zip-") as temp_dir:
+                for member in members:
+                    if member.is_dir():
+                        continue
+                    file_name = Path(member.filename.replace("\\", "/")).name
+                    suffix = Path(file_name).suffix.lower()
+                    if not file_name or suffix not in {".jpg", ".jpeg", ".png"} or member.file_size > _FACE_MAX_IMAGE_BYTES:
+                        failed += 1
+                        continue
+                    local_file: Path | None = None
                     try:
-                        img = cv2.imread(file_path)
-                        if img is None:
+                        # Never extract archive paths. A bounded member is written under a generated name.
+                        with zip_ref.open(member) as source:
+                            image_data = source.read(_FACE_MAX_IMAGE_BYTES + 1)
+                        if len(image_data) > _FACE_MAX_IMAGE_BYTES:
+                            failed += 1
                             continue
-                        
+                        local_file = Path(temp_dir) / f"{uuid.uuid4().hex}{suffix}"
+                        local_file.write_bytes(image_data)
+                        img = cv2.imread(str(local_file))
+                        if img is None:
+                            failed += 1
+                            continue
                         img_small = cv2.resize(img, (320, 320))
-
                         embedding_objs = await asyncio.to_thread(_represent, img_small)
-                        embedding = np.array(embedding_objs[0]["embedding"], dtype=np.float32)
-                        if embedding.shape[0] != embedding_dimension:
-                            embedding = np.resize(embedding, (embedding_dimension,))
-
+                        embedding_values = embedding_objs[0]["embedding"]
+                        if len(embedding_values) != embedding_dimension:
+                            raise ValueError("Unexpected embedding size")
+                        embedding = np.array(embedding_values, dtype=np.float32)
                         faiss.normalize_L2(embedding.reshape(1, -1))
                         suspect_hash = str(uuid.uuid4())
-                        face_index.add(embedding, {"hash_id": suspect_hash, "name": suspect_name, "fir_id": "N/A", "jurisdiction": jurisdiction})
+                        face_index.add(embedding, {"hash_id": suspect_hash, "name": Path(file_name).stem[:200], "fir_id": "N/A", "jurisdiction": jurisdiction})
                         count += 1
                     except Exception:
-                        continue
+                        failed += 1
+                    finally:
+                        if local_file is not None:
+                            local_file.unlink(missing_ok=True)
                         
         log_action(current_user, action="face_bulk_enroll", resource="face:zip",
-                   extra={"enrolled": count, "jurisdiction": jurisdiction, "zip_sha256": hashlib.sha256(content).hexdigest()})
+                   extra={"enrolled": count, "failed": failed, "jurisdiction": jurisdiction, "zip_sha256": hashlib.sha256(content).hexdigest()})
         return {
-            "status": "success", 
-            "total_indexed": count, 
-            "message": f"Massive ZIP Dataset extracted FASTER. Total vectors: {face_index.ntotal}"
+            "status": "success", "total_indexed": count, "failed": failed,
+            "message": "Face enrollment batch processed. Review failures before relying on the gallery."
         }
-    
-    except Exception as e:
-        return {"status": "error", "message": str(e)}
-    finally:
-        if os.path.exists(temp_dir):
-            shutil.rmtree(temp_dir, ignore_errors=True)
+    except HTTPException:
+        raise
+    except zipfile.BadZipFile as exc:
+        raise HTTPException(status_code=422, detail="Invalid ZIP archive.") from exc
+    except Exception as exc:
+        logger.exception("face ZIP enrollment failed")
+        raise HTTPException(status_code=503, detail="Face enrollment batch failed.") from exc
 
 @app.post("/api/v1/biometric/unified-enroll")
 async def unified_enroll(
@@ -930,9 +949,17 @@ async def unified_enroll(
 ):
     _require_state_ingest_scope(current_user)
     try:
-        content = await file.read()
+        content = await file.read(_FACE_MAX_IMAGE_BYTES + 1)
+        if len(content) > _FACE_MAX_IMAGE_BYTES:
+            raise HTTPException(status_code=413, detail="Face image exceeds the upload size limit.")
         
-        file_ext = Path(file.filename).suffix or ".jpg"
+        file_ext = Path(file.filename or "").suffix.lower()
+        if file_ext not in {".jpg", ".jpeg", ".png"}:
+            raise HTTPException(status_code=422, detail="Upload a JPEG or PNG face image.")
+        nparr = np.frombuffer(content, np.uint8)
+        img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+        if img is None:
+            raise HTTPException(status_code=422, detail="Upload a readable face image.")
         img_filename = f"{uuid.uuid4()}{file_ext}"
         img_local_path = os.path.join("uploads", img_filename)
         with open(img_local_path, "wb") as f_out:
@@ -941,8 +968,6 @@ async def unified_enroll(
         _public_base = os.getenv("PUBLIC_API_BASE_URL", "http://localhost:8000")
         image_url = f"{_public_base}/api/v1/biometric/image/{img_filename}"
 
-        nparr = np.frombuffer(content, np.uint8)
-        img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
         img_small = cv2.resize(img, (320, 320))
 
         embedding_objs = await asyncio.to_thread(_represent, img_small)
@@ -992,9 +1017,12 @@ async def unified_enroll(
         log_action(current_user, action="unified_enroll", resource=f"fir:{fir_id[:100]}",
                    extra={"suspect_hash": suspect_hash, "image_sha256": hashlib.sha256(content).hexdigest(), "jurisdiction": jurisdiction})
         return {"status": "success", "message": "Unified profile created successfully across all grids!"}
-    
-    except Exception as e:
-        return {"status": "error", "message": str(e)}
+
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("unified face enrolment failed")
+        raise HTTPException(status_code=503, detail="Face enrolment failed. No successful enrolment is confirmed.") from exc
 
 # ---------------------------------------------------------------------------
 # Voice biometrics: registered ONLY when VOICEPRINT_ENABLED=true (otherwise these paths are 404). It must stay off until the

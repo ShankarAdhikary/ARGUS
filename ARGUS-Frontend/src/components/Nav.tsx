@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { NavLink, useLocation, useNavigate } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { NavLink, useLocation } from "react-router-dom";
 import { useAuth } from "../lib/auth";
 import { TKey, useI18n } from "../i18n";
 import { useTheme } from "../lib/useTheme";
@@ -65,19 +65,20 @@ const Icons = {
 
 const ArgusLogo = () => (
   <svg className="sidebar-brand-eye" viewBox="0 0 28 28" fill="none">
-    <circle cx="14" cy="14" r="12" stroke="rgba(99,102,241,.25)" strokeWidth="1"/>
-    <circle cx="14" cy="14" r="8"  stroke="rgba(99,102,241,.5)"  strokeWidth="1"/>
-    <circle cx="14" cy="14" r="4"  stroke="#818cf8" strokeWidth="1.2"/>
-    <circle cx="14" cy="14" r="2"  fill="#6366f1"/>
-    <line x1="14" y1="2"  x2="14" y2="5"  stroke="rgba(99,102,241,.5)" strokeWidth="1"/>
-    <line x1="14" y1="23" x2="14" y2="26" stroke="rgba(99,102,241,.5)" strokeWidth="1"/>
-    <line x1="2"  y1="14" x2="5"  y2="14" stroke="rgba(99,102,241,.5)" strokeWidth="1"/>
-    <line x1="23" y1="14" x2="26" y2="14" stroke="rgba(99,102,241,.5)" strokeWidth="1"/>
+    <circle cx="14" cy="14" r="12" stroke="currentColor" strokeOpacity=".25" strokeWidth="1"/>
+    <circle cx="14" cy="14" r="8"  stroke="currentColor" strokeOpacity=".5" strokeWidth="1"/>
+    <circle cx="14" cy="14" r="4"  stroke="currentColor" strokeWidth="1.2"/>
+    <circle cx="14" cy="14" r="2"  fill="currentColor"/>
+    <line x1="14" y1="2"  x2="14" y2="5"  stroke="currentColor" strokeOpacity=".5" strokeWidth="1"/>
+    <line x1="14" y1="23" x2="14" y2="26" stroke="currentColor" strokeOpacity=".5" strokeWidth="1"/>
+    <line x1="2"  y1="14" x2="5"  y2="14" stroke="currentColor" strokeOpacity=".5" strokeWidth="1"/>
+    <line x1="23" y1="14" x2="26" y2="14" stroke="currentColor" strokeOpacity=".5" strokeWidth="1"/>
   </svg>
 );
 
-const SECTIONS = [
+export const SECTIONS = [
   {
+    id: "investigate",
     label: "nav.section_investigate" as TKey,
     links: [
       { to: "/",        label: "nav.dashboard" as TKey,       icon: Icons.dashboard, end: true },
@@ -89,46 +90,58 @@ const SECTIONS = [
     ],
   },
   {
+    id: "intelligence",
     label: "nav.section_intelligence" as TKey,
     links: [
       { to: "/patterns", label: "nav.patterns" as TKey,       icon: Icons.patterns },
       { to: "/geo-risk", label: "nav.geographic_risk" as TKey, icon: Icons.network },
       { to: "/merges", label: "nav.merge_queue" as TKey, icon: Icons.search, roles: ["supervisor", "admin"] },
       { to: "/alerts",   label: "nav.alerts" as TKey,         icon: Icons.alerts },
+      { to: "/analytics/wsrs", label: "nav.wsrs_leaderboard" as TKey, icon: Icons.patterns, roles: ["supervisor", "admin"] },
+    ],
+  },
+  {
+    id: "biometrics",
+    label: "nav.biometrics" as TKey,
+    links: [
       { to: "/hunt",     label: "nav.hunt" as TKey, icon: Icons.biometric },
       { to: "/biometric/fingerprint", label: "nav.fingerprint" as TKey, icon: Icons.biometric },
       { to: "/biometric/voiceprint", label: "nav.voiceprint" as TKey, icon: Icons.biometric },
     ],
   },
   {
-    label: "nav.analytics" as TKey,
+    id: "operations",
+    label: "nav.section_operations" as TKey,
     links: [
-      { to: "/analytics/wsrs", label: "nav.wsrs_leaderboard" as TKey, icon: Icons.patterns, roles: ["supervisor", "admin"] },
-    ],
-  },
-  {
-    label: "nav.section_data" as TKey,
-    links: [
-      { to: "/ingestion", label: "nav.ingestion" as TKey,     icon: Icons.ingestion },
-    ],
-  },
-  {
-    label: "nav.section_system" as TKey,
-    links: [
+      { to: "/ingestion", label: "nav.ingestion" as TKey,     icon: Icons.ingestion, roles: ["investigator", "supervisor", "admin"] },
       { to: "/security", label: "nav.security" as TKey, icon: Icons.admin },
       { to: "/admin", label: "nav.admin" as TKey, icon: Icons.admin, roles: ["admin"] },
     ],
   },
 ];
 
-export default function Nav() {
+const sectionForPath = (pathname: string) => SECTIONS.find((section) => section.links.some(({ to }) =>
+  to === "/" ? pathname === "/" : pathname === to || pathname.startsWith(`${to}/`)))?.id;
+
+export default function Nav({ hidden = false }: { hidden?: boolean }) {
   const { user, logout } = useAuth();
   const { t, lang, setLang } = useI18n();
   const { pref, cycle } = useTheme();
-  const navigate = useNavigate();
   const location = useLocation();
   const [open, setOpen] = useState(false);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>(() => ({ [sectionForPath(location.pathname) ?? "investigate"]: true }));
+  const [isMobile, setIsMobile] = useState(() => typeof window.matchMedia === "function" && window.matchMedia("(max-width: 768px)").matches);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const nav = useRef<HTMLElement>(null);
   const [unread, setUnread] = useState(0);
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia("(max-width: 768px)");
+    const sync = () => setIsMobile(media.matches);
+    sync();
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, []);
   // Unread alert count for the badge; refreshed every minute and when you navigate (e.g. after reading them).
   useEffect(() => {
     if (!user) return;
@@ -139,15 +152,42 @@ export default function Nav() {
     return () => { alive = false; window.clearInterval(id); };
   }, [user, location.pathname]);
   // Phones get a slide-in menu: close it after navigating, or on Escape.
-  useEffect(() => setOpen(false), [location.pathname]);
+  useEffect(() => {
+    if (isMobile && open) menuButton.current?.focus();
+    setOpen(false);
+    const active = sectionForPath(location.pathname);
+    if (active) setExpanded((current) => current[active] ? current : { ...current, [active]: true });
+    // Close the menu after navigation; opening it does not change the route.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.pathname]);
+  useEffect(() => {
+    if (nav.current) nav.current.inert = isMobile ? !open : hidden;
+  }, [isMobile, open, hidden]);
+  useEffect(() => {
+    if (!isMobile || !open) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    nav.current?.querySelector<HTMLElement>(".sidebar-section-toggle")?.focus();
+    return () => { document.body.style.overflow = previousOverflow; };
+  }, [isMobile, open]);
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+        menuButton.current?.focus();
+      }
+      if (e.key !== "Tab") return;
+      const controls = Array.from(nav.current?.querySelectorAll<HTMLElement>("a[href], button:not([disabled])") ?? []);
+      const first = controls[0], last = controls[controls.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
+      if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
   function signOut() {
-    if (!logout()) navigate("/", { replace: true });       // single sign-on: the browser is already on its way to Keycloak
+    if (!logout()) window.location.replace("/"); // Leave the protected route before its pending requests can redirect to sign-in.
   }
   if (!user) return null;
 
@@ -168,25 +208,24 @@ export default function Nav() {
   return (
     <>
       <div className="mobile-bar">
-        <button type="button" className="mobile-menu-btn" aria-label={open ? t("nav.close_menu") : t("nav.open_menu")} aria-expanded={open} aria-controls="main-nav" onClick={() => setOpen((v) => !v)}>
+        <button ref={menuButton} type="button" className="mobile-menu-btn" aria-label={open ? t("nav.close_menu") : t("nav.open_menu")} aria-expanded={open} aria-controls="main-nav" onClick={() => setOpen((v) => !v)}>
           <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
             {open ? <path d="M4 4l12 12M16 4L4 16" /> : <path d="M3 5h14M3 10h14M3 15h14" />}
           </svg>
         </button>
         <span className="mobile-brand">ARGUS</span>
       </div>
-      {open && <div className="sidebar-backdrop" onClick={() => setOpen(false)} aria-hidden="true" />}
-    <nav id="main-nav" className={`sidebar ${open ? "sidebar-open" : ""}`} aria-label="Main">
+      {open && <div className="sidebar-backdrop" onClick={() => { setOpen(false); menuButton.current?.focus(); }} aria-hidden="true" />}
+    <nav ref={nav} id="main-nav" className={`sidebar ${open ? "sidebar-open" : ""}`} aria-label="Main" aria-hidden={isMobile ? !open : hidden}>
       {/* Brand */}
       <div className="sidebar-brand">
         <div className="sidebar-brand-logo">
           <ArgusLogo />
           <div>
             <div className="sidebar-brand-mark">ARGUS</div>
-            <span className="sidebar-brand-sub">Intel Platform</span>
+            <span className="sidebar-brand-sub">Investigation workspace</span>
           </div>
         </div>
-        <span className="sidebar-classif">CLASSIFIED · EYES ONLY</span>
       </div>
 
       {/* Nav sections */}
@@ -197,8 +236,12 @@ export default function Nav() {
         if (!visible.length) return null;
         return (
           <div key={section.label} className="sidebar-section">
-            <p className="sidebar-section-label">{t(section.label)}</p>
-            <div className="sidebar-links">
+            <button type="button" className="sidebar-section-toggle" aria-expanded={Boolean(expanded[section.id])}
+              aria-controls={`sidebar-${section.id}-links`}
+              onClick={() => setExpanded((current) => ({ ...current, [section.id]: !current[section.id] }))}>
+              <span>{t(section.label)}</span><span className="sidebar-section-chevron" aria-hidden="true" />
+            </button>
+            <div id={`sidebar-${section.id}-links`} className="sidebar-links" hidden={!expanded[section.id]}>
               {visible.map((l) => (
                 <NavLink
                   key={l.to}
@@ -216,16 +259,22 @@ export default function Nav() {
         );
       })}
 
+      <div className="sidebar-section">
+        <button type="button" className="sidebar-section-toggle" aria-expanded={Boolean(expanded.preferences)}
+          aria-controls="sidebar-preferences-options"
+          onClick={() => setExpanded((current) => ({ ...current, preferences: !current.preferences }))}>
+          <span>{t("nav.preferences")}</span><span className="sidebar-section-chevron" aria-hidden="true" />
+        </button>
+        <div id="sidebar-preferences-options" className="sidebar-preferences" hidden={!expanded.preferences}>
       {/* Language: English is the default, Hindi is opt-in */}
       <button
         type="button"
         className="lang-toggle"
         onClick={() => setLang(lang === "en" ? "hi" : "en")}
-        aria-label={t("nav.switch_language")}
-        title={t("nav.switch_language")}
-        lang={lang === "en" ? "hi" : "en"}
+        aria-label={t(lang === "en" ? "nav.switch_to_hindi" : "nav.switch_to_english")}
+        title={t(lang === "en" ? "nav.switch_to_hindi" : "nav.switch_to_english")}
       >
-        {lang === "en" ? t("nav.language_toggle") : t("nav.language_toggle_hi")}
+        {t(lang === "en" ? "nav.switch_to_hindi" : "nav.switch_to_english")}
       </button>
 
       {/* Theme: follows the system until the officer picks one */}
@@ -243,6 +292,8 @@ export default function Nav() {
         </svg>
         {t(`nav.theme_${pref}` as "nav.theme_auto")}
       </button>
+        </div>
+      </div>
 
       {/* User */}
       <div className="sidebar-user">

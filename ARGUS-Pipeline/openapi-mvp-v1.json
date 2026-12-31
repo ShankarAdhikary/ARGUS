@@ -5585,6 +5585,64 @@
         }
       }
     },
+    "/api/v1/fir-fields/review": {
+      "post": {
+        "tags": [
+          "ingestion"
+        ],
+        "summary": "Review Fir Fields",
+        "description": "Save officer-corrected OCR labels, then train and gate a local candidate automatically.",
+        "operationId": "review_fir_fields_api_v1_fir_fields_review_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FirReview"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/import/{kind}": {
       "post": {
         "tags": [
@@ -9199,6 +9257,52 @@
         ],
         "title": "DiaryCreate"
       },
+      "FirReview": {
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "title": "Case Id"
+          },
+          "source_file_id": {
+            "type": "string",
+            "title": "Source File Id"
+          },
+          "file_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "File Sha256"
+          },
+          "justification": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Justification"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewedLine"
+            },
+            "type": "array",
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Lines"
+          }
+        },
+        "type": "object",
+        "required": [
+          "case_id",
+          "source_file_id",
+          "file_sha256",
+          "lines"
+        ],
+        "title": "FirReview"
+      },
       "ForcedPasswordChange": {
         "properties": {
           "change_token": {
@@ -9635,6 +9739,46 @@
           "decision"
         ],
         "title": "ResolutionDecisionRequest"
+      },
+      "ReviewedLine": {
+        "properties": {
+          "page": {
+            "type": "integer",
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Page"
+          },
+          "line": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Line"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Text"
+          },
+          "field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field"
+          }
+        },
+        "type": "object",
+        "required": [
+          "page",
+          "line",
+          "text"
+        ],
+        "title": "ReviewedLine"
       },
       "RuleCreate": {
         "properties": {

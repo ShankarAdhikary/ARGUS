@@ -4,6 +4,7 @@ import { clearSession, getStoredUser, getToken, login as apiLogin, storeSession 
 import type { LoginResult } from "./api";
 import { loadAuthConfig, oidcLogoutUrl, startSso as startSsoRedirect, type AuthConfig } from "./oidcSession";
 import type { AuthUser, Role } from "../types";
+import StatusPage from "../components/StatusPage";
 
 interface AuthContextValue {
   user: AuthUser | null;
@@ -76,6 +77,6 @@ export function ProtectedRoute({ children, roles }: { children: ReactNode; roles
   const { user } = useAuth();
   const location = useLocation();
   if (!user) return <Navigate to="/login" replace state={{ from: location }} />;
-  if (roles && !roles.includes(user.role)) return <Navigate to="/" replace />;
+  if (roles && !roles.includes(user.role)) return <StatusPage code={403} />;
   return <>{children}</>;
 }

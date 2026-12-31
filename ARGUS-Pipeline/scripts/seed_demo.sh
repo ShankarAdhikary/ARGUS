@@ -15,17 +15,19 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PIPELINE_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
-
-cd "${PIPELINE_DIR}"
+ROOT_DIR="$(cd "${PIPELINE_DIR}/.." && pwd)"
+COMPOSE=(docker compose --project-directory "${ROOT_DIR}" -f "${ROOT_DIR}/docker-compose.yml")
 
 echo "=== ARGUS Demo Seed ==="
-echo "[1/3] Generating synthetic trafficking-network dataset..."
-docker compose exec -T api python generate_demo_dataset.py --firs 120
+echo "[1/4] Generating synthetic trafficking-network dataset..."
+"${COMPOSE[@]}" exec -T api python generate_demo_dataset.py --firs-per-network 24
 
-echo "[2/3] Loading dataset directly into Neo4j + Elasticsearch..."
-docker compose exec -T api python load_demo.py
-echo "[3/3] Seeding demo cases, notes and watch rules..."
-docker compose exec -T api python seed_demo_cases.py
+echo "[2/4] Loading dataset directly into Neo4j + Elasticsearch..."
+"${COMPOSE[@]}" exec -T api python load_demo.py
+echo "[3/4] Syncing FIR filing locations to the geographic map..."
+"${COMPOSE[@]}" exec -T api python scripts/backfill_fir_geo.py
+echo "[4/4] Seeding demo cases, notes and watch rules..."
+"${COMPOSE[@]}" exec -T api python seed_demo_cases.py
 
 echo ""
 echo "=== Done ==="

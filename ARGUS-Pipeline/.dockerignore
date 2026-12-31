@@ -3,6 +3,8 @@
 .env.*
 !.env.example
 uploads/
+data/biometric-evaluation/
+reports/biometrics/
 backups/
 __pycache__/
 *.pyc

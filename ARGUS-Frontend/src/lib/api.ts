@@ -178,18 +178,29 @@ export function ingestDataset(file: File, caseId?: string, justification?: strin
   return request<Record<string, unknown>>("/api/v1/ingest", { method: "POST", body: form });
 }
 
-export function ocrCaseScan(file: File, caseId: string, language = "eng+hin+ben") {
+export function ocrCaseScan(file: File, caseId: string, language = "eng+hin+ben", justification?: string) {
   const form = new FormData();
   form.append("file", file);
   form.append("case_id", caseId);
   form.append("language", language);
+  if (justification) form.append("justification", justification);
   return request<Record<string, unknown>>("/api/v1/ingest/ocr", { method: "POST", body: form });
 }
 
-export function importCaseCsv(file: File, caseId: string, kind: "cdr" | "bank") {
+export type FirReviewedLine = { page: number; line: number; text: string; field: string | null };
+
+export function reviewFirFields(caseId: string, sourceFileId: string, fileSha256: string, lines: FirReviewedLine[], justification?: string) {
+  return request<Record<string, unknown>>("/api/v1/fir-fields/review", {
+    method: "POST",
+    body: JSON.stringify({ case_id: caseId, source_file_id: sourceFileId, file_sha256: fileSha256, lines, justification }),
+  });
+}
+
+export function importCaseCsv(file: File, caseId: string, kind: "cdr" | "bank", justification?: string) {
   const form = new FormData();
   form.append("file", file);
   form.append("case_id", caseId);
+  if (justification) form.append("justification", justification);
   return request<Record<string, unknown>>(`/api/v1/import/${kind}`, { method: "POST", body: form });
 }
 

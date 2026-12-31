@@ -93,9 +93,13 @@ def extract_indic(text: str) -> ExtractionResult:
     for match in re.finditer(r"(?<!\d)(?:\+91[-\s]?)?[6-9]\d{9}(?!\d)", normalise_text_digits(text)):
         add("phone", match.group(0), 0.99, match.group(0))
 
+    for extra in _regex_fallback(text).entities:
+        if extra.type == "financial_account":
+            add(extra.type, extra.value, extra.confidence, extra.evidence)
+
     if detect_script(text) == "mixed":
         for extra in _regex_fallback(text).entities:
-            if extra.type != "phone":
+            if extra.type not in {"phone", "financial_account"}:
                 add(extra.type, extra.value, extra.confidence, extra.evidence)
 
     persons = [e for e in entities if e.type == "person"]

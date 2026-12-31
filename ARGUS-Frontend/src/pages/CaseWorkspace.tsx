@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import PageHeader from "../components/PageHeader";
+import Skeleton from "../components/Skeleton";
 import LeadNotice from "../components/LeadNotice";
 import SensitiveBanner from "../components/SensitiveBanner";
 import NetworkGraph from "../components/NetworkGraph";
@@ -135,7 +136,7 @@ export default function CaseWorkspace() {
     setNote("");
   }
 
-  if (error) return <main><p className="error">{error}</p></main>;
+  if (error) return <main><div className="panel-error" role="alert"><span>{error}</span><Link to="/cases">Back to cases</Link></div></main>;
 
   // The gate is checked before the loading guard: a 428 means the record was
   // never returned, so waiting for `caseRecord` here would hang on "Loading".
@@ -155,7 +156,7 @@ export default function CaseWorkspace() {
     );
   }
 
-  if (!caseRecord) return <main><p className="hint">Loading case…</p></main>;
+  if (!caseRecord) return <main><section className="card" aria-label="Loading case"><Skeleton rows={5} /></section></main>;
 
   return (
     <main>

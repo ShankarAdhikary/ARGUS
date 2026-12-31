@@ -8,24 +8,25 @@ import { useAuth } from "../lib/auth";
 import { usePageTitle } from "../lib/usePageTitle";
 import { useI18n } from "../i18n";
 
-// Demo accounts are hidden unless explicitly enabled (VITE_SHOW_DEMO_ACCOUNTS=true), even in dev,
-// and are never included in production builds.
-const DEMO_ACCOUNTS =
-  import.meta.env.DEV && import.meta.env.VITE_SHOW_DEMO_ACCOUNTS === "true"
-    ? [
-        { id: "INV001",         password: "demo123",     role: "investigator", name: "Rahul Verma" },
-        { id: "ANL001",         password: "demo123",     role: "analyst",      name: "Ayesha Khan" },
-        { id: "SUP001",         password: "demo123",     role: "supervisor",   name: "D. Iyer" },
-        { id: "admin@demo.com", password: "password123", role: "admin",        name: "System Admin" },
-      ]
-    : [];
-
 type Stage =
   | { name: "password" }
   | { name: "code"; mfaToken: string }
   | { name: "enroll"; mfaToken: string; secret: string; uri: string }
   | { name: "recovery"; session: MfaSession }
   | { name: "change"; changeToken: string };
+
+function LoginIntro() {
+  return (
+    <aside className="login-intro" aria-label="ARGUS investigation workflow">
+      <div className="login-intro-content">
+        <span className="login-intro-kicker">ARGUS / INVESTIGATION WORKSPACE</span>
+        <h2>Follow the evidence.<br />{" "}<em>See the connections.</em></h2>
+        <p>One workspace for cases, records and the links between them.</p>
+      </div>
+      <p className="login-intro-foot">Every lead needs source verification before use.</p>
+    </aside>
+  );
+}
 
 export default function Login() {
   const { user, login, completeSession, authConfig, startSso } = useAuth();
@@ -144,6 +145,7 @@ export default function Login() {
           <Link to="/" className="login-back">← Back to home</Link>
         </div>
         <main className="login-main">
+          <LoginIntro />
           <div className="login-card">
             <div className="login-card-header">
               <span className="eyebrow">{t("auth.sign_in")}</span>
@@ -173,11 +175,12 @@ export default function Login() {
       </div>
 
       <main className="login-main">
+        <LoginIntro />
         <div className="login-card">
           <div className="login-card-header">
             <span className="eyebrow">{stage.name === "password" ? t("auth.sign_in") : t("auth.mfa_title")}</span>
             <h1>{stage.name === "password" ? t("auth.login_title") : stage.name === "enroll" ? "Set up your authenticator" : stage.name === "recovery" ? "Save your recovery codes" : t("auth.mfa_title")}</h1>
-            <p>{stage.name === "password" ? "Use your NCRB Employee ID and department password."
+            <p>{stage.name === "password" ? "Use your Employee ID and password."
               : stage.name === "code" ? (useRecovery ? "Enter one of your saved recovery codes." : t("auth.mfa_prompt"))
               : stage.name === "enroll" ? "Your role requires two-step verification. Scan the code with an authenticator app, then enter the 6-digit code it shows."
               : "Each code works once. Store them somewhere safe — they are the only way in if you lose your phone."}</p>
@@ -209,7 +212,7 @@ export default function Login() {
               <input
                 value={employeeId}
                 onChange={(e) => setEmployeeId(e.target.value)}
-                placeholder="e.g. INV001"
+                placeholder="Employee ID"
                 autoFocus
                 autoComplete="username"
                 autoCapitalize="none"
@@ -308,34 +311,12 @@ export default function Login() {
             </div>
           )}
 
-          {/* Demo accounts — only visible in dev mode */}
-          {stage.name === "password" && DEMO_ACCOUNTS.length > 0 && (
-            <>
-              <div className="login-divider">Demo accounts</div>
-              <div className="demo-accounts">
-                {DEMO_ACCOUNTS.map((a) => (
-                  <button
-                    key={a.id}
-                    type="button"
-                    className="demo-account-btn"
-                    onClick={() => { setEmployeeId(a.id); setPassword(a.password); setError(""); }}
-                  >
-                    <div style={{ textAlign: "left" }}>
-                      <div style={{ fontWeight: 700, fontSize: "0.875rem", color: "var(--text)" }}>{a.name}</div>
-                      <div style={{ fontSize: "0.75rem", color: "var(--text-2)", marginTop: 1 }}>{a.id}</div>
-                    </div>
-                    <span className={`role-badge role-${a.role}`}>{a.role}</span>
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
         </div>
         <button type="button" className="link-btn" style={{ margin: "0 auto 10px", display: "block" }} onClick={() => setLang(lang === "en" ? "hi" : "en")} aria-label={t("nav.switch_language")} lang={lang === "en" ? "hi" : "en"}>
           {lang === "en" ? t("nav.language_toggle") : t("nav.language_toggle_hi")}
         </button>
         <p className="login-legal">
-          Authorised personnel only. Access is logged in a tamper-evident audit trail. Unauthorised access is an offence under the IT Act, 2000.
+          Authorised personnel only. Access is recorded in the audit log.
         </p>
       </main>
     </div>

@@ -89,7 +89,7 @@ two-step verification in Keycloak.
 ## Not covered by this repo (needs your infrastructure or external parties)
 Multi-node high availability or Kubernetes (Neo4j Community and single-node Elasticsearch are single points of failure),
 automatic Vault unseal (HSM/KMS) and multi-key-share unseal, real CCTNS/ICJS/NATGRID
-connectors (need agreements and credentials), the Hindi UI, and the CERT-In/STQC audits.
+connectors (need agreements and credentials), and the CERT-In/STQC audits.
 
 
 ## Vault restarts (auto-unseal)

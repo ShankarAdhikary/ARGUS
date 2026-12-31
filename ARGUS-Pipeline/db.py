@@ -449,6 +449,12 @@ DROP POLICY IF EXISTS case_events_scope ON case_events;
 CREATE POLICY case_events_scope ON case_events USING ({child.format(table='case_events')}) WITH CHECK ({child.format(table='case_events')});
 REVOKE UPDATE, DELETE, TRUNCATE ON case_events FROM {RLS_ROLE};
 
+ALTER TABLE fir_field_reviews ENABLE ROW LEVEL SECURITY;
+ALTER TABLE fir_field_reviews FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS fir_field_reviews_scope ON fir_field_reviews;
+CREATE POLICY fir_field_reviews_scope ON fir_field_reviews USING ({child.format(table='fir_field_reviews')}) WITH CHECK ({child.format(table='fir_field_reviews')});
+REVOKE UPDATE, DELETE, TRUNCATE ON fir_field_reviews FROM {RLS_ROLE};
+
 ALTER TABLE report_exports ENABLE ROW LEVEL SECURITY;
 ALTER TABLE report_exports FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS report_exports_scope ON report_exports;

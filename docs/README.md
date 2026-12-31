@@ -5,6 +5,8 @@ reference material for ARGUS.
 
 ## Current guides
 
+- [Handover and hackathon runbook](HANDOVER.md) — start, presentation path, verification, and remaining gates
+- [Latest local verification](reports/local-verification-2026-12-31.md) — current test results and checks blocked by the inactive Docker daemon
 - [Deployment](DEPLOYMENT.md) — local, demo, and production-oriented procedures
 - [Testing](TESTING.md) — automated checks, smoke tests, and adapter validation
 - [External readiness](EXTERNAL_READINESS.md) — owners, acceptance evidence, and go-live boundaries

@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import PageHeader from "../components/PageHeader";
+import Skeleton from "../components/Skeleton";
 import { bulkUpdateCases, createCase, listCases, type CaseChanges } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { canEditCases, dueState, localToday } from "../lib/caseLifecycle";
@@ -9,6 +10,7 @@ import { useT } from "../i18n";
 
 export default function Cases() {
   const t = useT();
+  const navigate = useNavigate();
   const { user } = useAuth();
   const [cases, setCases]         = useState<CaseSummary[]>([]);
   const [view, setView] = useState<"all" | "mine" | "unassigned" | "overdue">(() => (new URLSearchParams(window.location.search).get("view") as "mine" | "overdue" | null) ?? "all");
@@ -67,11 +69,11 @@ export default function Cases() {
     e.preventDefault();
     setBusy(true); setError("");
     try {
-      await createCase({ title, fir_number: firNumber, jurisdiction, is_sensitive: isSensitive, sensitivity_reason: isSensitive ? sensitivityReason : undefined });
+      const created = await createCase({ title, fir_number: firNumber, jurisdiction, is_sensitive: isSensitive, sensitivity_reason: isSensitive ? sensitivityReason : undefined });
       setTitle(""); setFirNumber(""); setJurisdiction(""); setIsSensitive(false); setSensitivityReason("");
       setShowForm(false);
       if (searchParams.has("new")) setSearchParams({}, { replace: true });
-      refresh();
+      navigate(`/cases/${encodeURIComponent(created.case_id)}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create case.");
     } finally {
@@ -170,8 +172,8 @@ export default function Cases() {
         </div>
       )}
 
-      {error && !showForm && <p className="error" style={{ marginBottom: 16 }}>{error}</p>}
-      {loading && <p className="hint" style={{ marginBottom: 16 }}>Loading cases…</p>}
+      {error && !showForm && <div className="panel-error" role="alert" style={{ marginBottom: 16 }}><span>{error}</span><button type="button" onClick={refresh}>Try again</button></div>}
+      {loading && <div className="card" style={{ marginBottom: 16 }}><Skeleton rows={4} /></div>}
 
       {[
         { label: t("cases.open"), items: open,   status: "open" },

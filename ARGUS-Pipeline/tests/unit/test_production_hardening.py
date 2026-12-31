@@ -75,7 +75,9 @@ def test_nginx_terminates_tls_and_proxies_to_the_api():
     assert "listen 443 ssl" in conf and "TLSv1.3" in conf and "http://api:8000" in conf
     # A literal upstream is resolved once at startup and goes stale when the api container is recreated (502s).
     assert "resolver 127.0.0.11" in conf and "proxy_pass         $api_upstream" in conf and "proxy_pass         http://api" not in conf
-    assert "return 301 https://" in conf and "Strict-Transport-Security" in conf
+    redirect = (ROOT / "nginx/20-csp.sh").read_text()
+    assert "argus-redirect.conf" in conf and "return 301 https://" in redirect
+    assert "Strict-Transport-Security" in conf
 
 
 def test_preflight_flags_debug_ports_in_production():

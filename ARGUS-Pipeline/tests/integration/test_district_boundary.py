@@ -104,6 +104,25 @@ def test_foreign_case_cannot_feed_watchlist_or_deadline_edit(cases):
     assert denied.status_code in (403, 404), denied.text
 
 
+def test_officer_directory_and_new_upload_routes_keep_district_scope(cases):
+    client, central, _, _, own, foreign = cases
+    central_supervisor = _headers("Central District", "supervisor")
+    directory = client.get("/api/v1/officers", headers=central_supervisor)
+    assert directory.status_code == 200, directory.text
+    if not directory.json().get("managed_externally"):
+        assert all(row["jurisdiction"] == "Central District" for row in directory.json()["officers"])
+    assert client.get("/api/v1/officers", headers=central_supervisor,
+                      params={"case_id": foreign["case_id"]}).status_code in (403, 404)
+
+    scan = client.post("/api/v1/ingest/ocr", headers=central,
+                       data={"case_id": foreign["case_id"]}, files={"file": ("synthetic.png", b"not-a-real-scan", "image/png")})
+    assert scan.status_code in (403, 404), scan.text
+    csv = b"Caller,Receiver,Timestamp\n9876543210,9123456789,2026-12-28\n"
+    imported = client.post("/api/v1/import/cdr", headers=central_supervisor,
+                           data={"case_id": own["case_id"]}, files={"file": ("synthetic.csv", csv, "text/csv")})
+    assert imported.status_code == 403, imported.text
+
+
 def test_district_supervisor_cannot_read_foreign_case_access_log(cases):
     client, _, _, _, own, foreign = cases
     supervisor = _headers("Central District", "supervisor")

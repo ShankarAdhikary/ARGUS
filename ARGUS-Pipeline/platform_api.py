@@ -295,8 +295,9 @@ def _mfa_guard(user: dict) -> str:
             raise HTTPException(status_code=429, detail="Too many failed attempts. Try again later.")
     except HTTPException:
         raise
-    except Exception:
-        pass
+    except Exception as exc:
+        if config.POLICE_MODE:
+            raise HTTPException(status_code=503, detail="Verification temporarily unavailable.") from exc
     return key
 
 
@@ -304,8 +305,9 @@ def _mfa_failed(user: dict, key: str) -> None:
     try:
         if _login_redis.incr(key) == 1:
             _login_redis.expire(key, LOGIN_LOCKOUT_SECONDS)
-    except Exception:
-        pass
+    except Exception as exc:
+        if config.POLICE_MODE:
+            raise HTTPException(status_code=503, detail="Verification temporarily unavailable.") from exc
     log_action(_user_dict(user), action="mfa_failed", resource="auth")
     raise HTTPException(status_code=401, detail="Invalid verification code.")
 

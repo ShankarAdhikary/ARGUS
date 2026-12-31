@@ -131,7 +131,7 @@ assert place["precision"] == "district" and "approximate" in place["precision_no
 import geo_risk
 assert geo_risk.tier_for(1, [9, 1, 1, 1]) == "low"
 assert geo_risk.tier_for(1, [5, 1, 1, 1, 1, 1, 1, 1]) == "low"   # many single-FIR places: the top-15% cut falls on 1, which must still not be "high"
-assert geo_risk.tier_for(1, [1, 1, 1]) == "high"                  # but when every place has one FIR there is nothing to separate
+assert geo_risk.tier_for(1, [1, 1, 1]) == "low"                   # equal single-FIR places still have low activity
 assert geo_risk.tier_for(9, [9, 5, 1, 1, 1, 1]) == "high"
 """,
     "A FIR without section numbers still gets an offence type": """

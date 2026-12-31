@@ -10,7 +10,14 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BASE_URL="${ARGUS_BASE_URL:-https://localhost}"
+if [[ -n "${ARGUS_BASE_URL:-}" ]]; then
+  BASE_URL="${ARGUS_BASE_URL}"
+else
+  published="$(docker compose --project-directory "${ROOT_DIR}" -f "${ROOT_DIR}/docker-compose.yml" port nginx 443 2>/dev/null || true)"
+  port="${published##*:}"
+  BASE_URL="https://localhost"
+  if [[ "${port}" =~ ^[0-9]+$ && "${port}" != "443" ]]; then BASE_URL="https://localhost:${port}"; fi
+fi
 
 echo "ARGUS demo diagnostics"
 echo "Base URL: ${BASE_URL}"

@@ -3,18 +3,18 @@ import { Link, useSearchParams } from "react-router-dom";
 import EntityCard from "../components/EntityCard";
 import { createSavedSearch, entityTypeGuess, resolveCheck, searchFirs } from "../lib/api";
 import { rememberSearch } from "../lib/recent";
+import { usePageTitle } from "../lib/usePageTitle";
 import type { ApiRecord } from "../types";
 import { useT } from "../i18n";
 
-type FilterType = "all" | "person" | "phone" | "fir";
 type ViewMode = "grid" | "table";
 
 export default function Search() {
   const t = useT();
+  usePageTitle(t("search.title"));
   const [params, setParams] = useSearchParams();
   const initial = params.get("q") ?? "";
   const [query, setQuery]         = useState(initial);
-  const [filter, setFilter]       = useState<FilterType>("all");
   const [viewMode, setViewMode]   = useState<ViewMode>("grid");
   const [results, setResults]     = useState<ApiRecord[]>([]);
   const [suggestions, setSuggestions] = useState<Array<{ candidate: string; similarity: number }>>([]);
@@ -47,7 +47,11 @@ export default function Search() {
     }
   }
 
-  useEffect(() => { if (initial) void runSearch(initial); }, []); // eslint-disable-line
+  useEffect(() => {
+    setQuery(initial);
+    if (initial) void runSearch(initial);
+    else { setResults([]); setSearched(false); setTotal(0); }
+  }, [initial]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function saveSearch(e: FormEvent) {
     e.preventDefault();
@@ -59,15 +63,10 @@ export default function Search() {
   function submit(e: FormEvent) {
     e.preventDefault();
     setParams(query ? { q: query } : {});
-    void runSearch(query);
+    if (query.trim() === initial.trim()) void runSearch(query);
   }
 
-  const filtered = results.filter((r) => {
-    if (filter === "all") return true;
-    if (filter === "person") return typeof r.accused === "string";
-    if (filter === "fir") return typeof r.fir_id === "string";
-    return true;
-  });
+  const filtered = results;
 
   return (
     <main>
@@ -76,7 +75,7 @@ export default function Search() {
           <span className="eyebrow">{t("search.eyebrow")}</span>
           <h1>{t("search.title")}</h1>
           <p className="page-subtitle">
-            Search across FIRs, CDRs, financial records and surveillance. Fuzzy matching and alias detection included.
+            Search FIR text, names and stations. Open a result to inspect its profile and network connections.
           </p>
         </div>
       </header>
@@ -96,13 +95,7 @@ export default function Search() {
           </button>
         </form>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
-          <div className="filter-chips" style={{ marginTop: 0 }}>
-            {(["all", "person", "phone", "fir"] as FilterType[]).map((f) => (
-              <button key={f} type="button" className={`chip ${filter === f ? "chip-active" : ""}`} onClick={() => setFilter(f)}>
-                {f === "all" ? t("common.all") : f === "person" ? t("search.suspects") : f === "phone" ? t("search.phones") : t("search.firs")}
-              </button>
-            ))}
-          </div>
+          <Link to="/network" className="btn-link">Explore phone and account links →</Link>
           <div style={{ display: "flex", gap: 4 }}>
             {(["grid", "table"] as ViewMode[]).map((m) => (
               <button key={m} type="button" className={`chip ${viewMode === m ? "chip-active" : ""}`}
@@ -120,7 +113,7 @@ export default function Search() {
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
           <p className="hint">
             {filtered.length > 0
-              ? `${filtered.length} result${filtered.length === 1 ? "" : "s"}${filter !== "all" ? ` (filtered from ${total})` : ""} for "${query}"`
+              ? `${total} FIR result${total === 1 ? "" : "s"} for "${query}"`
               : `No results for "${query}".`}
           </p>
           {query.trim() && <button type="button" className="secondary" onClick={() => { setSaving((v) => !v); setSaveMsg(null); }}>{t("saved.save_search")}</button>}
@@ -142,7 +135,7 @@ export default function Search() {
           <div className="filter-chips">
             {suggestions.slice(0, 6).map((s) => (
               <button key={s.candidate} type="button" className="chip"
-                onClick={() => { setQuery(s.candidate); void runSearch(s.candidate); }}>
+                onClick={() => { setParams({ q: s.candidate }); if (s.candidate === initial) void runSearch(s.candidate); }}>
                 {s.candidate}
                 <span style={{ marginLeft: 4, fontWeight: 400, opacity: .65 }}>({Math.round(s.similarity * 100)}%)</span>
               </button>

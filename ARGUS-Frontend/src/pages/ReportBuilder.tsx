@@ -217,6 +217,7 @@ export default function ReportBuilder() {
               <p><strong>{t("reports.export_id")}:</strong> <code>{done.exportId}</code></p>
               <p><strong>{t("reports.sha")}:</strong> <code style={{ wordBreak: "break-all" }}>{done.sha256}</code></p>
               <p className="hint">{t("reports.keep_unchanged")}</p>
+              <Link to={`/cases/${id}`} className="btn-link" style={{ marginTop: 12 }}>Return to case workspace →</Link>
             </div>
           )}
         </section>

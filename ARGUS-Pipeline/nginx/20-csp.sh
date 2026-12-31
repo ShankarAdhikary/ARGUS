@@ -13,3 +13,20 @@ CONNECT="'self'${SSO_ORIGIN:+ $SSO_ORIGIN}"
 cat > /etc/nginx/conf.d/argus-csp.conf <<CONF
 add_header Content-Security-Policy "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src ${CONNECT}; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'" always;
 CONF
+
+# Compose may publish HTTPS on a non-standard local port. Preserve that port in
+# the HTTP redirect without accepting arbitrary text in the nginx directive.
+HTTPS_PORT_VALUE="${HTTPS_PORT:-443}"
+case "$HTTPS_PORT_VALUE" in ''|*[!0-9]*) echo "20-csp.sh: invalid HTTPS_PORT" >&2; exit 1;; esac
+if [ "$HTTPS_PORT_VALUE" -lt 1 ] || [ "$HTTPS_PORT_VALUE" -gt 65535 ]; then
+  echo "20-csp.sh: HTTPS_PORT is outside 1..65535" >&2
+  exit 1
+fi
+if [ "$HTTPS_PORT_VALUE" = 443 ]; then
+  REDIRECT_AUTHORITY='$host'
+else
+  REDIRECT_AUTHORITY="\$host:$HTTPS_PORT_VALUE"
+fi
+cat > /etc/nginx/conf.d/argus-redirect.conf <<CONF
+return 301 https://${REDIRECT_AUTHORITY}\$request_uri;
+CONF

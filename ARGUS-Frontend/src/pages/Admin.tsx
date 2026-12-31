@@ -87,7 +87,8 @@ export default function Admin() {
             .catch((err: unknown) => setResetMsg(err instanceof Error ? err.message : "Reset failed."));
         }}
       >
-        <input value={resetId} onChange={(e) => setResetId(e.target.value)} placeholder={t("shell.adm_mfa_placeholder")} style={{ flex: 1, minWidth: 240 }} />
+        <label className="sr-only" htmlFor="admin-mfa-reset-id">{t("shell.adm_mfa_placeholder")}</label>
+        <input id="admin-mfa-reset-id" value={resetId} onChange={(e) => setResetId(e.target.value)} placeholder={t("shell.adm_mfa_placeholder")} style={{ flex: 1, minWidth: 240 }} />
         <button className="secondary" disabled={!resetId.trim()}>{t("shell.adm_mfa_button")}</button>
         {resetMsg && <span className="hint" role="status">{resetMsg}</span>}
       </form>

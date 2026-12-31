@@ -61,7 +61,7 @@ def _search_public(r: dict) -> dict:
 
 
 def _hash_ids(ids: list[str]) -> str:
-    return hashlib.sha1("\n".join(sorted(ids)).encode()).hexdigest()[:12]
+    return hashlib.sha256("\n".join(sorted(ids)).encode()).hexdigest()[:24]
 
 
 def _cap(seen: list[str]) -> list[str]:

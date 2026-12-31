@@ -7,7 +7,15 @@
 
 set -euo pipefail
 
-BASE_URL="${ARGUS_BASE_URL:-https://localhost}"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ -n "${ARGUS_BASE_URL:-}" ]]; then
+  BASE_URL="${ARGUS_BASE_URL}"
+else
+  published="$(docker compose --project-directory "${ROOT_DIR}" -f "${ROOT_DIR}/docker-compose.yml" port nginx 443 2>/dev/null || true)"
+  port="${published##*:}"
+  BASE_URL="https://localhost"
+  if [[ "${port}" =~ ^[0-9]+$ && "${port}" != "443" ]]; then BASE_URL="https://localhost:${port}"; fi
+fi
 CURL_ARGS=(-ksS --connect-timeout 5 --max-time 15)
 failures=0
 
@@ -35,7 +43,7 @@ check "frontend shell" "/" "ARGUS"
 check "API documentation route" "/docs" "swagger"
 
 health_body="$(curl "${CURL_ARGS[@]}" --fail "${BASE_URL}/health" 2>/dev/null || true)"
-if [[ -n "${health_body}" ]] && grep -Fq '"status":"ok"' <<<"${health_body}"; then
+if [[ -n "${health_body}" ]] && grep -Fq '"status":"healthy"' <<<"${health_body}"; then
   printf 'PASS  dependency readiness\n'
 elif [[ -n "${health_body}" ]]; then
   printf 'FAIL  dependency readiness: /health is not fully ready\n' >&2

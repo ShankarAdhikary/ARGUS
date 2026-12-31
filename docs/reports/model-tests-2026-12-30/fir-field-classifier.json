@@ -1,0 +1,41 @@
+{
+  "source": "https://github.com/LegalDocumentProcessing/FIR_Dataset_ICDAR2023",
+  "source_sha256": "693a1e11bd116e2458898e43c48785853b6d6e99439f315b761063c0bb2a357a",
+  "license_note": "Repository README has an MIT-style notice for Software; dataset/image reuse scope should be confirmed before operational use",
+  "training_documents": 429,
+  "training_fields": 1943,
+  "holdout": {
+    "samples": 504,
+    "documents": 115,
+    "macro_f1": 1.0,
+    "per_field": {
+      "police_station": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 147
+      },
+      "year": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 127
+      },
+      "statutes": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 107
+      },
+      "complainant": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 123
+      }
+    }
+  },
+  "holdout_exact_text_seen_in_training": 329,
+  "scope": "Four-way classification of provided field transcripts; OCR and field localisation not evaluated",
+  "limitations": "No other class; repeated field text in holdout; suggestions require human review. No accused, victim or incident labels."
+}

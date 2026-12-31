@@ -1,0 +1,40 @@
+{
+  "dataset": "HiNER collapsed (real Hindi government web text; not FIRs)",
+  "dataset_url": "https://github.com/cfiltnlp/HiNER",
+  "dataset_license": "CC-BY-SA-4.0",
+  "source_sha256": {
+    "train": "39a529da5294b6d65bc7d27fe51e84ef50e2c6e3628fea47557a7607e2abf97b",
+    "validation": "9b8f162a254dc389b3eb051b7eee6419e3ef7dff5dc8695942caf97e2803d3b7",
+    "test": "a458d49dc2999a6a6c229f8070095c60b27767fef41a189daaa8cb40df08aa2c"
+  },
+  "training_sentences": 10000,
+  "iterations": 40,
+  "exact_overlap_excluded": {
+    "validation": 0,
+    "test": 5
+  },
+  "validation": {
+    "sentences": 1000,
+    "tp": 2072,
+    "fp": 209,
+    "fn": 376,
+    "precision": 0.9084,
+    "recall": 0.8464,
+    "f1": 0.8763
+  },
+  "test": {
+    "sentences": 1995,
+    "tp": 4177,
+    "fp": 492,
+    "fn": 773,
+    "precision": 0.8946,
+    "recall": 0.8438,
+    "f1": 0.8685
+  },
+  "scope": [
+    "person",
+    "location",
+    "organization"
+  ],
+  "limitations": "Not evaluated on real FIRs; does not extract phone, roles, legal sections or relationships."
+}

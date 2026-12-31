@@ -76,7 +76,7 @@ def fir_points(category: str, scope: Optional[str]) -> list[tuple[float, float]]
             FROM firs
             WHERE location IS NOT NULL
               AND (%(scope)s::text IS NULL OR jurisdiction = %(scope)s)
-              AND (CASE WHEN %(cat)s = 'WOMEN_SAFETY' THEN is_women_safety ELSE %(cat)s = ANY(offense_categories) END)
+              AND (%(cat)s = 'ALL' OR CASE WHEN %(cat)s = 'WOMEN_SAFETY' THEN is_women_safety ELSE %(cat)s = ANY(offense_categories) END)
             """,
             {"scope": scope, "cat": category},
         )
@@ -93,7 +93,7 @@ def hotspot_rows(category: str, scope: Optional[str], limit: int = 50000) -> lis
             FROM firs
             WHERE location IS NOT NULL
               AND (%(scope)s::text IS NULL OR jurisdiction = %(scope)s)
-              AND (CASE WHEN %(cat)s = 'WOMEN_SAFETY' THEN is_women_safety ELSE %(cat)s = ANY(offense_categories) END)
+              AND (%(cat)s = 'ALL' OR CASE WHEN %(cat)s = 'WOMEN_SAFETY' THEN is_women_safety ELSE %(cat)s = ANY(offense_categories) END)
             ORDER BY filed_on DESC NULLS LAST
             LIMIT %(limit)s
             """,
@@ -105,6 +105,11 @@ def hotspot_rows(category: str, scope: Optional[str], limit: int = 50000) -> lis
 def category_counts(scope: Optional[str]) -> list[dict]:
     """Offence categories present among geocoded FIRs, with counts, so the map can offer a type filter."""
     with get_cursor() as cur:
+        cur.execute(
+            "SELECT count(*) AS n FROM firs WHERE location IS NOT NULL AND (%(scope)s::text IS NULL OR jurisdiction = %(scope)s)",
+            {"scope": scope},
+        )
+        all_count = cur.fetchone()["n"]
         cur.execute(
             """
             SELECT c AS category, count(*) AS n FROM firs, unnest(offense_categories) AS c
@@ -119,4 +124,4 @@ def category_counts(scope: Optional[str]) -> list[dict]:
             {"scope": scope},
         )
         ws = cur.fetchone()["n"]
-    return ([{"category": "WOMEN_SAFETY", "count": ws}] if ws else []) + out
+    return [{"category": "ALL", "count": all_count}] + ([{"category": "WOMEN_SAFETY", "count": ws}] if ws else []) + out

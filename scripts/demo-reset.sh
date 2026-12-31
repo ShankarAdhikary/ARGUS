@@ -23,5 +23,5 @@ docker compose version >/dev/null 2>&1 || { echo "Docker Compose v2 is required.
 
 echo "Resetting ARGUS to the deterministic synthetic dataset..."
 (cd "${PIPELINE_DIR}" && bash scripts/seed_demo.sh)
-(cd "${ROOT_DIR}" && bash scripts/demo-smoke.sh)
+(cd "${ROOT_DIR}" && bash scripts/demo-readiness.sh)
 echo "Demo reset complete."
